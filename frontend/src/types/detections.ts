@@ -13,10 +13,19 @@ export type ProximityPair = {
   is_close: boolean
 }
 
+export type CollisionRisk = {
+  id_a: number
+  id_b: number
+  closing_speed: number
+  ttc: number
+  risk: boolean
+}
+
 export type VideoFrame = {
   timestamp: number
   detections: Detection[]
   proximity: ProximityPair[]
+  collisions: CollisionRisk[]
 }
 
 export type ImageResponse = {

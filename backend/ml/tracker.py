@@ -274,3 +274,11 @@ class IoUTracker:
             {**det, "id": det_to_track_id[d_idx], "bbox": det_smoothed_bbox[d_idx]}
             for d_idx, det in enumerate(detections)
         ]
+
+    def velocities(self) -> dict[int, tuple[float, float]]:
+        """
+        Return {track_id: (vx, vy)} for every currently active track, read
+        directly from each track's Kalman filter (pixels per sampled frame).
+        Call after update() so it reflects the latest state.
+        """
+        return {track.id: (track.vx, track.vy) for track in self._tracks}

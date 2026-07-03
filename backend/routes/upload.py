@@ -5,6 +5,7 @@ import tempfile
 import cv2
 from flask import Blueprint, jsonify, request
 
+from ml.collision import compute_collision_risks
 from ml.detector import get_detector
 from ml.perimeter import compute_proximity_pairs
 from ml.tracker import IoUTracker
@@ -54,6 +55,7 @@ def upload():
             return jsonify({"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit ({duration:.1f}s)"}), 400
 
         frame_interval = max(1, int(fps / 3))  # sample 3 frames per second
+        dt = frame_interval / fps  # real seconds between sampled frames, matches the tracker's velocity step
         tracker = IoUTracker()
         frames = []
         frame_idx = 0
@@ -67,7 +69,13 @@ def upload():
                 detections = detector.detect(frame)
                 tracked = tracker.update(detections)
                 proximity = compute_proximity_pairs(tracked)
-                frames.append({"timestamp": round(timestamp, 3), "detections": tracked, "proximity": proximity})
+                collisions = compute_collision_risks(tracked, tracker.velocities(), proximity, dt)
+                frames.append({
+                    "timestamp": round(timestamp, 3),
+                    "detections": tracked,
+                    "proximity": proximity,
+                    "collisions": collisions,
+                })
             frame_idx += 1
 
         cap.release()
