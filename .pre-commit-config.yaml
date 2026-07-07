@@ -1,5 +1,37 @@
-﻿repos:
+repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
       - id: gitleaks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=5000] # blocks accidental .pt model-weight commits
+      - id: check-merge-conflict
+      - id: check-json
+        exclude: tsconfig.*\.json$ # tsconfigs are JSONC (comments allowed)
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.20
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^backend/
+        exclude: ^backend/venv/
+      - id: ruff-format
+        files: ^backend/
+        exclude: ^backend/venv/
+  - repo: local
+    hooks:
+      - id: frontend-typecheck
+        name: frontend tsc
+        entry: npm --prefix frontend run typecheck
+        language: system
+        files: ^frontend/src/.*\.(ts|tsx)$
+        pass_filenames: false
+      - id: frontend-eslint
+        name: frontend eslint
+        entry: npm --prefix frontend run lint
+        language: system
+        files: ^frontend/src/.*\.(ts|tsx)$
+        pass_filenames: false
