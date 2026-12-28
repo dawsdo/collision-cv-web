@@ -1,0 +1,5 @@
+# Test and lint tools. Installs the runtime requirements too.
+-r requirements.txt
+pytest==9.1.1
+# Keep in step with the ruff rev in .pre-commit-config.yaml.
+ruff==0.15.20
