@@ -1,3 +1,4 @@
+import { API_URL } from '../config'
 import type { UploadResponse } from '../types/detections'
 
 export async function uploadFile(file: File): Promise<UploadResponse> {
@@ -6,7 +7,7 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
 
   let res: Response
   try {
-    res = await fetch('http://localhost:5000/api/upload', { method: 'POST', body })
+    res = await fetch(`${API_URL}/api/upload`, { method: 'POST', body })
   } catch {
     throw new Error('Network error: could not reach backend')
   }

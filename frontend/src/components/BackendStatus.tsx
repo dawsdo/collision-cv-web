@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
+import { API_URL } from '../config'
 
 type Status = 'checking' | 'connected' | 'unreachable'
 
@@ -15,7 +16,7 @@ export default function BackendStatus() {
   useEffect(() => {
     const check = async () => {
       try {
-        const res = await fetch('http://localhost:5000/api/health')
+        const res = await fetch(`${API_URL}/api/health`)
         setStatus(res.ok ? 'connected' : 'unreachable')
       } catch {
         setStatus('unreachable')

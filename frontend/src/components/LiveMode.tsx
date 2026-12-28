@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import BoundingBoxLayer from './BoundingBoxLayer'
+import { API_URL } from '../config'
 import { LiveStreamController } from '../lib/liveStream'
 import { useFrameCapture } from '../hooks/useFrameCapture'
 import type { Detection } from '../types/detections'
 
-const SERVER_URL = 'http://localhost:5000'
 const FPS = 10
 const JPEG_QUALITY = 0.7
 
@@ -50,13 +50,6 @@ export default function LiveMode() {
     void controllerRef.current?.sendFrame(blob, frameId)
   }, [])
 
-  const { videoRef, isReady, error: captureError, captureFPS } = useFrameCapture({
-    enabled: capturing,
-    fps: FPS,
-    jpegQuality: JPEG_QUALITY,
-    onFrame: handleFrame,
-  })
-
   const stopEverything = useCallback(() => {
     setCapturing(false)
     controllerRef.current?.disconnect()
@@ -76,14 +69,19 @@ export default function LiveMode() {
     setDroppedFrames(0)
   }, [])
 
-  // Propagate camera errors from the hook
-  useEffect(() => {
-    if (captureError) {
-      setErrorMsg(captureError)
-      setLiveState('error')
-      stopEverything()
-    }
-  }, [captureError, stopEverything])
+  const failWith = useCallback((message: string) => {
+    stopEverything()
+    setErrorMsg(message)
+    setLiveState('error')
+  }, [stopEverything])
+
+  const { videoRef, isReady, captureFPS } = useFrameCapture({
+    enabled: capturing,
+    fps: FPS,
+    jpegQuality: JPEG_QUALITY,
+    onFrame: handleFrame,
+    onError: failWith,
+  })
 
   // Clean up everything on unmount (handles tab switches)
   useEffect(() => {
@@ -96,7 +94,7 @@ export default function LiveMode() {
     setLiveState('active')
     setCapturing(true)
 
-    const controller = new LiveStreamController(SERVER_URL, {
+    const controller = new LiveStreamController(API_URL, {
       onConnect: () => setConnected(true),
       onDisconnect: () => setConnected(false),
       onDetections: data => {
@@ -110,13 +108,7 @@ export default function LiveMode() {
         }
         setLatestDetection(data)
       },
-      onError: err => {
-        // Clear in-flight state so a detection error doesn't permanently jam the pipeline.
-        inFlightFrameIdRef.current = null
-        setErrorMsg(err)
-        setLiveState('error')
-        stopEverything()
-      },
+      onError: failWith,
     })
     controller.connect()
     controllerRef.current = controller

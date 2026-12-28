@@ -5,12 +5,13 @@ interface UseFrameCaptureOptions {
   fps: number
   jpegQuality: number
   onFrame: (blob: Blob, frameId: number) => void
+  /** Called with a message to show when the camera can't be started. */
+  onError: (message: string) => void
 }
 
 interface UseFrameCaptureResult {
   videoRef: React.RefObject<HTMLVideoElement | null>
   isReady: boolean
-  error: string | null
   captureFPS: number
 }
 
@@ -19,10 +20,10 @@ export function useFrameCapture({
   fps,
   jpegQuality,
   onFrame,
+  onError,
 }: UseFrameCaptureOptions): UseFrameCaptureResult {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [isReady, setIsReady] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [captureFPS, setCaptureFPS] = useState(0)
 
   const streamRef = useRef<MediaStream | null>(null)
@@ -32,9 +33,13 @@ export function useFrameCapture({
   const fpsCountRef = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
-  // Stable ref so changing onFrame never restarts the camera
+  // Stable refs so changing a callback never restarts the camera
   const onFrameRef = useRef(onFrame)
-  onFrameRef.current = onFrame
+  const onErrorRef = useRef(onError)
+  useEffect(() => {
+    onFrameRef.current = onFrame
+    onErrorRef.current = onError
+  }, [onFrame, onError])
 
   const stopCapture = useCallback(() => {
     if (captureIntervalRef.current) {
@@ -58,11 +63,8 @@ export function useFrameCapture({
   }, [])
 
   useEffect(() => {
-    if (!enabled) {
-      stopCapture()
-      setError(null)
-      return
-    }
+    // Turning capture off runs the cleanup below, so there is nothing to stop here.
+    if (!enabled) return
 
     // cancelled flag guards against getUserMedia resolving after unmount/disable
     let cancelled = false
@@ -82,13 +84,14 @@ export function useFrameCapture({
           video.srcObject = stream
           await video.play()
         }
+        // The session can end while play() is pending; don't start timers after that.
+        if (cancelled) return
 
         if (!canvasRef.current) {
           canvasRef.current = document.createElement('canvas')
         }
 
         setIsReady(true)
-        setError(null)
 
         captureIntervalRef.current = setInterval(() => {
           const vid = videoRef.current
@@ -131,8 +134,8 @@ export function useFrameCapture({
             msg = 'Camera is in use by another app'
           }
         }
-        setError(msg)
-        setIsReady(false)
+        stopCapture()
+        onErrorRef.current(msg)
       }
     }
 
@@ -144,5 +147,5 @@ export function useFrameCapture({
     }
   }, [enabled, fps, jpegQuality, stopCapture])
 
-  return { videoRef, isReady, error, captureFPS }
+  return { videoRef, isReady, captureFPS }
 }
