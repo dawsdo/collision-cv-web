@@ -29,7 +29,9 @@ def register_stream_handlers(socketio):
             np_arr = np.frombuffer(frame_bytes, dtype=np.uint8)
             image = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
             if image is None:
-                emit("detection_error", {"frame_id": frame_id, "error": "corrupt frame"})
+                emit(
+                    "detection_error", {"frame_id": frame_id, "error": "corrupt frame"}
+                )
                 return
 
             height, width = image.shape[:2]
@@ -39,13 +41,16 @@ def register_stream_handlers(socketio):
             detections = detector.detect(image)
             inference_time_ms = (time.perf_counter() - t0) * 1000
 
-            emit("detections", {
-                "frame_id": frame_id,
-                "detections": detections,
-                "width": width,
-                "height": height,
-                "inference_time_ms": round(inference_time_ms, 2),
-            })
+            emit(
+                "detections",
+                {
+                    "frame_id": frame_id,
+                    "detections": detections,
+                    "width": width,
+                    "height": height,
+                    "inference_time_ms": round(inference_time_ms, 2),
+                },
+            )
         except Exception as exc:
             logger.exception("Error processing frame %d", frame_id)
             emit("detection_error", {"frame_id": frame_id, "error": type(exc).__name__})

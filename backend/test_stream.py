@@ -4,6 +4,7 @@ Send a single JPEG frame over WebSocket and print detections back.
 Usage: python test_stream.py <path-to-image.jpg>
 Requires: pip install "python-socketio[client]"
 """
+
 import json
 import sys
 

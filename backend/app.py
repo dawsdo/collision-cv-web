@@ -2,15 +2,17 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
-from routes.upload import upload_bp
 from routes.stream import register_stream_handlers
+from routes.upload import upload_bp
 
 app = Flask(__name__)
 # Reject uploads larger than 100 MB before they're buffered to disk. Flask
 # raises 413 Request Entity Too Large once the request body exceeds this.
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 CORS(app, origins=["http://localhost:5173"])
-socketio = SocketIO(app, cors_allowed_origins=["http://localhost:5173", "http://localhost:5000"])
+socketio = SocketIO(
+    app, cors_allowed_origins=["http://localhost:5173", "http://localhost:5000"]
+)
 
 app.register_blueprint(upload_bp)
 register_stream_handlers(socketio)

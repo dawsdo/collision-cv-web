@@ -26,7 +26,11 @@ def upload():
 
     ext = os.path.splitext(file.filename)[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
-        return jsonify({"error": f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}"}), 400
+        return jsonify(
+            {
+                "error": f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+            }
+        ), 400
 
     tmp_path = None
     try:
@@ -40,7 +44,14 @@ def upload():
             image = cv2.imread(tmp_path)
             height, width = image.shape[:2]
             detections = detector.detect(image)
-            return jsonify({"type": "image", "detections": detections, "width": width, "height": height})
+            return jsonify(
+                {
+                    "type": "image",
+                    "detections": detections,
+                    "width": width,
+                    "height": height,
+                }
+            )
 
         # Video processing
         cap = cv2.VideoCapture(tmp_path)
@@ -52,10 +63,13 @@ def upload():
 
         if duration > MAX_VIDEO_SECONDS:
             cap.release()
-            return jsonify({"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit ({duration:.1f}s)"}), 400
+            return jsonify(
+                {"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit ({duration:.1f}s)"}
+            ), 400
 
         frame_interval = max(1, int(fps / 3))  # sample 3 frames per second
-        dt = frame_interval / fps  # real seconds between sampled frames, matches the tracker's velocity step
+        # Real seconds between sampled frames; matches the tracker's velocity step.
+        dt = frame_interval / fps
         tracker = IoUTracker()
         frames = []
         frame_idx = 0
@@ -69,17 +83,29 @@ def upload():
                 detections = detector.detect(frame)
                 tracked = tracker.update(detections)
                 proximity = compute_proximity_pairs(tracked)
-                collisions = compute_collision_risks(tracked, tracker.velocities(), proximity, dt)
-                frames.append({
-                    "timestamp": round(timestamp, 3),
-                    "detections": tracked,
-                    "proximity": proximity,
-                    "collisions": collisions,
-                })
+                collisions = compute_collision_risks(
+                    tracked, tracker.velocities(), proximity, dt
+                )
+                frames.append(
+                    {
+                        "timestamp": round(timestamp, 3),
+                        "detections": tracked,
+                        "proximity": proximity,
+                        "collisions": collisions,
+                    }
+                )
             frame_idx += 1
 
         cap.release()
-        return jsonify({"type": "video", "frames": frames, "duration": round(duration, 3), "width": width, "height": height})
+        return jsonify(
+            {
+                "type": "video",
+                "frames": frames,
+                "duration": round(duration, 3),
+                "width": width,
+                "height": height,
+            }
+        )
 
     except Exception as exc:
         logging.exception("Upload processing failed")

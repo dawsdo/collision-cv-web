@@ -16,7 +16,8 @@ import math
 #     turn, so this is a short-horizon first-order estimate, not a physics
 #     simulation. Acceleration modeling, 3D depth, and camera calibration are
 #     explicitly out of scope here (future work), not implemented.
-TTC_RISK_SECONDS = 1.5  # closing pairs projected to meet sooner than this are flagged as risk
+# Closing pairs projected to meet sooner than this are flagged as risk.
+TTC_RISK_SECONDS = 1.5
 
 
 def compute_collision_risks(
@@ -68,10 +69,15 @@ def compute_collision_risks(
 
         if distance < 1e-6:
             # Centers already coincide — treat as immediate contact.
-            risks.append({
-                "id_a": pair["id_a"], "id_b": pair["id_b"],
-                "closing_speed": 0.0, "ttc": 0.0, "risk": True,
-            })
+            risks.append(
+                {
+                    "id_a": pair["id_a"],
+                    "id_b": pair["id_b"],
+                    "closing_speed": 0.0,
+                    "ttc": 0.0,
+                    "risk": True,
+                }
+            )
             continue
 
         vxa, vya = velocities.get(pair["id_a"], (0.0, 0.0))
@@ -91,12 +97,14 @@ def compute_collision_risks(
         ttc_seconds = ttc_frames * dt
 
         if ttc_seconds < TTC_RISK_SECONDS:
-            risks.append({
-                "id_a": pair["id_a"],
-                "id_b": pair["id_b"],
-                "closing_speed": round(closing_speed, 3),
-                "ttc": round(ttc_seconds, 2),
-                "risk": True,
-            })
+            risks.append(
+                {
+                    "id_a": pair["id_a"],
+                    "id_b": pair["id_b"],
+                    "closing_speed": round(closing_speed, 3),
+                    "ttc": round(ttc_seconds, 2),
+                    "risk": True,
+                }
+            )
 
     return risks

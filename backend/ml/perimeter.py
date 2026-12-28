@@ -4,8 +4,11 @@ import math
 # Objects farther from the camera appear smaller and closer together in pixel
 # space, so these thresholds do not correspond to a fixed physical distance.
 # Tune to the expected object sizes and scene depth for a given camera setup.
-PROXIMITY_DISTANCE_PX = 200  # center-to-center Euclidean distance that flags a pair
-PROXIMITY_GAP_PX = 20        # nearest-edge gap; 0 when boxes touch, negative when they overlap
+
+# Center-to-center Euclidean distance that flags a pair.
+PROXIMITY_DISTANCE_PX = 200
+# Nearest-edge gap that flags a pair; 0 when boxes touch or overlap.
+PROXIMITY_GAP_PX = 20
 
 
 def _center(bbox: list) -> tuple[float, float]:
@@ -69,12 +72,14 @@ def compute_proximity_pairs(tracked: list[dict]) -> list[dict]:
             # different situations (large trucks have wide-spaced centers
             # but nearly-touching edges, for example).
             if center_dist < PROXIMITY_DISTANCE_PX or gap < PROXIMITY_GAP_PX:
-                close_pairs.append({
-                    "id_a": a["id"],
-                    "id_b": b["id"],
-                    "center_distance": round(center_dist, 2),
-                    "box_gap": round(gap, 2),
-                    "is_close": True,
-                })
+                close_pairs.append(
+                    {
+                        "id_a": a["id"],
+                        "id_b": b["id"],
+                        "center_distance": round(center_dist, 2),
+                        "box_gap": round(gap, 2),
+                        "is_close": True,
+                    }
+                )
 
     return close_pairs

@@ -1,12 +1,13 @@
 import numpy as np
 
-IOU_THRESHOLD = 0.3    # minimum overlap to consider a detection a match for a track
+IOU_THRESHOLD = 0.3  # minimum overlap to consider a detection a match for a track
 MAX_FRAMES_MISSING = 30  # drop a track after this many consecutive frames with no match
 
 
 # ---------------------------------------------------------------------------
 # IoU helper (unchanged from Phase 1a)
 # ---------------------------------------------------------------------------
+
 
 def compute_iou(box_a: list, box_b: list) -> float:
     """Return IoU of two [x1, y1, x2, y2] boxes. Result is in [0, 1]."""
@@ -33,6 +34,7 @@ def compute_iou(box_a: list, box_b: list) -> float:
 # Box format converters
 # ---------------------------------------------------------------------------
 
+
 def _to_cxcywh(bbox: list) -> tuple[float, float, float, float]:
     """[x1, y1, x2, y2] → (cx, cy, w, h)"""
     x1, y1, x2, y2 = bbox
@@ -52,6 +54,7 @@ def _to_xyxy(cx: float, cy: float, w: float, h: float) -> list:
 # ---------------------------------------------------------------------------
 # Kalman filter for one bounding box
 # ---------------------------------------------------------------------------
+
 
 class KalmanBox:
     """
@@ -76,14 +79,17 @@ class KalmanBox:
     # --- Shared matrices: built once, reused by every KalmanBox instance ---
 
     # State transition F: cx += vx, cy += vy, everything else constant.
-    F = np.array([
-        [1, 0, 0, 0, 1, 0],   # cx'  = cx + vx
-        [0, 1, 0, 0, 0, 1],   # cy'  = cy + vy
-        [0, 0, 1, 0, 0, 0],   # w'   = w
-        [0, 0, 0, 1, 0, 0],   # h'   = h
-        [0, 0, 0, 0, 1, 0],   # vx'  = vx
-        [0, 0, 0, 0, 0, 1],   # vy'  = vy
-    ], dtype=float)
+    F = np.array(
+        [
+            [1, 0, 0, 0, 1, 0],  # cx'  = cx + vx
+            [0, 1, 0, 0, 0, 1],  # cy'  = cy + vy
+            [0, 0, 1, 0, 0, 0],  # w'   = w
+            [0, 0, 0, 1, 0, 0],  # h'   = h
+            [0, 0, 0, 0, 1, 0],  # vx'  = vx
+            [0, 0, 0, 0, 0, 1],  # vy'  = vy
+        ],
+        dtype=float,
+    )
 
     # Measurement matrix H: extracts [cx, cy, w, h] from the 6D state.
     # np.eye(4, 6) produces a 4×6 identity-like matrix — first 4 columns are I4.
@@ -91,11 +97,11 @@ class KalmanBox:
 
     # Process noise Q: how much the real world can deviate from the motion model
     # per frame. Velocity gets higher variance because objects accelerate.
-    Q = np.diag([2., 2., 2., 2., 25., 25.])
+    Q = np.diag([2.0, 2.0, 2.0, 2.0, 25.0, 25.0])
 
     # Measurement noise R: uncertainty in YOLO's reported box coordinates.
     # Smaller values = more trust in the detector.
-    R = np.diag([5., 5., 10., 10.])
+    R = np.diag([5.0, 5.0, 10.0, 10.0])
 
     _I6 = np.eye(6)  # identity, used in the correct step
 
@@ -105,7 +111,7 @@ class KalmanBox:
         self.x = np.array([cx, cy, w, h, 0.0, 0.0])
         # High velocity uncertainty at init (we have no history yet), low position
         # uncertainty (we just observed it).
-        self.P = np.diag([10., 10., 10., 10., 1000., 1000.])
+        self.P = np.diag([10.0, 10.0, 10.0, 10.0, 1000.0, 1000.0])
 
     def predict(self):
         """
@@ -153,6 +159,7 @@ class KalmanBox:
 # Track: one persistent object identity
 # ---------------------------------------------------------------------------
 
+
 class Track:
     def __init__(self, track_id: int, detection: dict):
         self.id = track_id
@@ -189,6 +196,7 @@ class Track:
 # ---------------------------------------------------------------------------
 # Tracker: manages the set of active tracks across frames
 # ---------------------------------------------------------------------------
+
 
 class IoUTracker:
     """
