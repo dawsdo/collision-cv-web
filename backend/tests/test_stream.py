@@ -12,10 +12,13 @@ class FakeDetector:
 
     def __init__(self):
         self.results = []
+        self.clock = Clock()
+        self.takes = 0.0  # seconds that detection seems to last
         self.seen_shapes = []
 
     def detect(self, image):
         self.seen_shapes.append(image.shape)
+        self.clock.now += self.takes
         result = self.results.pop(0) if self.results else []
         if isinstance(result, Exception):
             raise result
@@ -51,6 +54,7 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def connect(detector, clock):
+    detector.clock = clock
     app = Flask(__name__)
     socketio = SocketIO(app)
     stream.register_stream_handlers(socketio)
@@ -93,7 +97,58 @@ def test_frame_is_decoded_and_answered(connect, detector):
     assert event == "detections"
     assert detector.seen_shapes == [(48, 64, 3)]
     assert (data["frame_id"], data["width"], data["height"]) == (7, 64, 48)
-    assert data["detections"] == [car]
+    assert data["detections"] == [{**car, "id": 1}]
+    assert data["proximity"] == []
+    assert data["collisions"] == []
+
+
+def cars_at(*centers):
+    return [
+        {"class": "car", "confidence": 0.9, "bbox": [x - 30, 100, x + 30, 160]}
+        for x in centers
+    ]
+
+
+def test_cars_driving_at_each_other_get_a_warning(connect, detector, clock):
+    client = connect()
+    # 60 px a second each way, seen every 0.2 s.
+    detector.results = [cars_at(100 + 12 * i, 300 - 12 * i) for i in range(6)]
+    for frame_id in range(6):
+        event, data = send(client, frame_id)
+        clock.now += 0.2
+    assert event == "detections"
+    assert [d["id"] for d in data["detections"]] == [1, 2]
+    assert [(p["id_a"], p["id_b"]) for p in data["proximity"]] == [(1, 2)]
+    # 80 px apart now, closing at 120 px a second.
+    assert data["collisions"][0]["ttc"] == pytest.approx(80 / 120, abs=0.1)
+
+
+def test_timing_uses_arrival_not_when_detection_finished(connect, detector, clock):
+    client = connect()
+    detector.results = [cars_at(100 + 12 * i, 300 - 12 * i) for i in range(6)]
+    for frame_id in range(6):
+        # Detection gets slower and slower, but the frames still come 0.2 s apart.
+        sent_at, detector.takes = clock.now, 0.03 * frame_id
+        _, data = send(client, frame_id)
+        clock.now = sent_at + 0.2
+    assert data["collisions"][0]["ttc"] == pytest.approx(80 / 120, abs=0.06)
+
+
+def test_clients_are_tracked_separately(connect, detector):
+    detector.results = [cars_at(100, 400), cars_at(100)]
+    first, second = connect(), connect()
+    assert [d["id"] for d in send(first)[1]["detections"]] == [1, 2]
+    assert [d["id"] for d in send(second)[1]["detections"]] == [1]
+
+
+def test_reconnecting_starts_tracking_over(connect, detector):
+    detector.results = [cars_at(100, 400), cars_at(400)]
+    client = connect()
+    send(client)
+    client.disconnect()
+    client.connect()
+    client.get_received()
+    assert [d["id"] for d in send(client)[1]["detections"]] == [1]
 
 
 def test_early_frame_gets_a_throttled_reply(connect, detector, clock):

@@ -2,8 +2,28 @@
 
 import threading
 
+from ml.collision import compute_collision_risks
+from ml.perimeter import compute_proximity_pairs
+from ml.tracker import IoUTracker
+
 MAX_FRAMES_PER_SECOND = 15
 MIN_FRAME_INTERVAL = 1 / MAX_FRAMES_PER_SECOND
+
+# The tracker measures time in frames, and its noise settings are tuned for
+# uploaded video, which is sampled 3 times a second. Live frames come faster and
+# unevenly, so the real time between them is converted to that same unit. Both
+# modes then share one set of settings and one meaning of velocity.
+TRACKER_FRAME_SECONDS = 1 / 3
+
+# After a pause this long (a stalled camera, a hidden tab) old positions say
+# little about new ones, so tracking starts over instead of guessing.
+MAX_TRACKING_GAP_SECONDS = 2.0
+
+# How long an object is tracked, in tracker frames, before it can cause a warning.
+# At live frame rates its first few boxes are so close together in time that a
+# pixel or two of jitter looks like fast motion. Video needs no such rule: its
+# second look at an object is already a whole frame later.
+MIN_WARNING_AGE = 1.0
 
 
 class LiveSession:
@@ -18,6 +38,8 @@ class LiveSession:
     def __init__(self):
         self._busy = threading.Lock()
         self._last_arrival: float | None = None
+        self._tracker = IoUTracker()
+        self._last_tracked: float | None = None
 
     def claim(self, arrived_at: float) -> str | None:
         """
@@ -38,6 +60,37 @@ class LiveSession:
 
     def release(self) -> None:
         self._busy.release()
+
+    def analyze(self, detections: list[dict], arrived_at: float) -> dict:
+        """
+        Track one frame's detections and look for close or closing pairs.
+
+        Call between claim() and release(), with the same arrival time. Returns
+        the same three fields that uploaded video has for each sampled frame.
+        """
+        elapsed = TRACKER_FRAME_SECONDS
+        if self._last_tracked is not None:
+            elapsed = arrived_at - self._last_tracked
+            if elapsed > MAX_TRACKING_GAP_SECONDS:
+                self._tracker.clear()
+        self._last_tracked = arrived_at
+
+        tracked = self._tracker.update(detections, elapsed / TRACKER_FRAME_SECONDS)
+        proximity = compute_proximity_pairs(tracked)
+        ages = self._tracker.ages()
+        settled = [
+            pair
+            for pair in proximity
+            if min(ages[pair["id_a"]], ages[pair["id_b"]]) >= MIN_WARNING_AGE
+        ]
+        collisions = compute_collision_risks(
+            tracked, self._tracker.velocities(), settled, TRACKER_FRAME_SECONDS
+        )
+        return {
+            "detections": tracked,
+            "proximity": proximity,
+            "collisions": collisions,
+        }
 
 
 class LiveSessions:

@@ -171,11 +171,13 @@ class Track:
         self.id = track_id
         self.class_name = detection["class"]
         self.frames_since_seen = 0.0
+        self.age = 0.0
         self.kf = KalmanBox(detection["bbox"])
 
     def predict(self, dt: float = 1.0):
         """Advance the Kalman filter by dt frames (called before matching)."""
         self.kf.predict(dt)
+        self.age += dt
 
     def correct(self, detection: dict):
         """Fuse a matched detection into the Kalman filter."""
@@ -295,6 +297,10 @@ class IoUTracker:
     def clear(self) -> None:
         """Forget every track. Ids carry on from where they were, never reused."""
         self._tracks = []
+
+    def ages(self) -> dict[int, float]:
+        """Return {track_id: frames since the track was first seen}."""
+        return {track.id: track.age for track in self._tracks}
 
     def velocities(self) -> dict[int, tuple[float, float]]:
         """
