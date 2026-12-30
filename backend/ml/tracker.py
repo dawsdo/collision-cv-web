@@ -1,7 +1,7 @@
 import numpy as np
 
 IOU_THRESHOLD = 0.3  # minimum overlap to consider a detection a match for a track
-MAX_FRAMES_MISSING = 30  # drop a track after this many consecutive frames with no match
+MAX_FRAMES_MISSING = 30  # drop a track unmatched for more than this many frames
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +78,7 @@ class KalmanBox:
 
     # --- Shared matrices: built once, reused by every KalmanBox instance ---
 
-    # State transition F: cx += vx, cy += vy, everything else constant.
+    # State transition F for one frame: cx += vx, cy += vy, everything else constant.
     F = np.array(
         [
             [1, 0, 0, 0, 1, 0],  # cx'  = cx + vx
@@ -113,14 +113,20 @@ class KalmanBox:
         # uncertainty (we just observed it).
         self.P = np.diag([10.0, 10.0, 10.0, 10.0, 1000.0, 1000.0])
 
-    def predict(self):
+    def predict(self, dt: float = 1.0):
         """
-        Predict step: project state one frame forward using the motion model.
+        Predict step: project state `dt` frames forward using the motion model.
         cx and cy advance by vx/vy; covariance P grows by process noise Q.
         This is the 'coast' step — the track moves even with no new detection.
+
+        dt is 1 when frames are evenly spaced (uploaded video). Live frames
+        arrive at uneven times, so there dt is a fraction of a frame or several:
+        distance travelled and the noise added both scale with it.
         """
-        self.x = self.F @ self.x
-        self.P = self.F @ self.P @ self.F.T + self.Q
+        F = self.F.copy()
+        F[0, 4] = F[1, 5] = dt
+        self.x = F @ self.x
+        self.P = F @ self.P @ F.T + self.Q * dt
 
     def correct(self, bbox: list):
         """
@@ -164,18 +170,18 @@ class Track:
     def __init__(self, track_id: int, detection: dict):
         self.id = track_id
         self.class_name = detection["class"]
-        self.frames_since_seen = 0
+        self.frames_since_seen = 0.0
         self.kf = KalmanBox(detection["bbox"])
 
-    def predict(self):
-        """Advance the Kalman filter one frame (called before matching)."""
-        self.kf.predict()
+    def predict(self, dt: float = 1.0):
+        """Advance the Kalman filter by dt frames (called before matching)."""
+        self.kf.predict(dt)
 
     def correct(self, detection: dict):
         """Fuse a matched detection into the Kalman filter."""
         self.kf.correct(detection["bbox"])
         self.class_name = detection["class"]
-        self.frames_since_seen = 0
+        self.frames_since_seen = 0.0
 
     @property
     def bbox(self) -> list:
@@ -209,11 +215,14 @@ class IoUTracker:
         self._tracks: list[Track] = []
         self._next_id = 1
 
-    def update(self, detections: list[dict]) -> list[dict]:
+    def update(self, detections: list[dict], dt: float = 1.0) -> list[dict]:
         """
         Four-phase update: predict → match → correct → age/spawn.
 
-        1. Predict  — advance every track's Kalman state by one frame so the
+        dt is the time since the previous update, counted in frames. Leave it at
+        1 for evenly spaced frames; see KalmanBox.predict.
+
+        1. Predict  — advance every track's Kalman state by dt frames so the
                       matching uses where we expect objects to be, not where they
                       were last seen.
         2. Match    — score each (track, detection) pair by IoU of the predicted
@@ -228,7 +237,7 @@ class IoUTracker:
         """
         # --- 1. Predict ---
         for track in self._tracks:
-            track.predict()
+            track.predict(dt)
 
         existing_tracks = list(self._tracks)
 
@@ -262,7 +271,7 @@ class IoUTracker:
         surviving: list[Track] = []
         for t_idx, track in enumerate(existing_tracks):
             if t_idx not in matched_track_indices:
-                track.frames_since_seen += 1
+                track.frames_since_seen += dt
             if track.frames_since_seen <= MAX_FRAMES_MISSING:
                 surviving.append(track)
 
@@ -282,6 +291,10 @@ class IoUTracker:
             {**det, "id": det_to_track_id[d_idx], "bbox": det_smoothed_bbox[d_idx]}
             for d_idx, det in enumerate(detections)
         ]
+
+    def clear(self) -> None:
+        """Forget every track. Ids carry on from where they were, never reused."""
+        self._tracks = []
 
     def velocities(self) -> dict[int, tuple[float, float]]:
         """

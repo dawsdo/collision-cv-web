@@ -81,6 +81,24 @@ def test_kalman_predict_grows_uncertainty_and_correct_shrinks_it():
     assert np.trace(kf.P) < predicted
 
 
+def test_kalman_split_steps_move_as_far_as_one_whole_step():
+    whole, split = KalmanBox([0, 0, 40, 40]), KalmanBox([0, 0, 40, 40])
+    whole.x[4] = split.x[4] = 30.0
+    whole.predict()
+    for _ in range(4):
+        split.predict(0.25)
+    assert split.x[0] == pytest.approx(whole.x[0])
+
+
+def test_kalman_noise_adds_up_with_elapsed_time():
+    kf = KalmanBox([0, 0, 40, 40])
+    kf.P[:] = 0  # so that only the added noise shows
+    for _ in range(4):
+        kf.predict(0.25)
+    # Four quarter steps add one whole step's noise to size and velocity.
+    assert np.diag(kf.P)[2:] == pytest.approx(np.diag(KalmanBox.Q)[2:])
+
+
 # --- IoUTracker ------------------------------------------------------------
 
 
@@ -164,3 +182,33 @@ def test_velocities_cover_every_active_track():
     velocities = tracker.velocities()
     assert velocities[1] == pytest.approx((5, 0), abs=0.3)
     assert velocities[2] == pytest.approx((0, -4), abs=0.3)
+
+
+def test_uneven_frame_times_do_not_distort_velocity():
+    # 24 px per frame of real motion, seen at uneven moments.
+    tracker, position = IoUTracker(), 50.0
+    tracker.update([box_at(50, 100)])
+    for dt in [0.3, 0.6, 0.3, 0.9, 0.4, 0.3, 0.7, 0.5] * 3:
+        position += 24 * dt
+        tracker.update([box_at(round(position), 100)], dt)
+    assert list(tracker.velocities()) == [1]
+    assert tracker.velocities()[1][0] == pytest.approx(24, abs=1.5)
+
+
+def test_missing_limit_counts_elapsed_frames_not_updates():
+    tracker = IoUTracker()
+    tracker.update([box_at(100, 100)])
+    for _ in range(MAX_FRAMES_MISSING + 5):
+        tracker.update([], dt=0.5)
+    assert 1 in tracker.velocities()
+    for _ in range(MAX_FRAMES_MISSING):
+        tracker.update([], dt=0.5)
+    assert tracker.velocities() == {}
+
+
+def test_clear_forgets_tracks_but_not_used_ids():
+    tracker = IoUTracker()
+    tracker.update([box_at(100, 100)])
+    tracker.clear()
+    assert tracker.velocities() == {}
+    assert tracker.update([box_at(100, 100)])[0]["id"] == 2
