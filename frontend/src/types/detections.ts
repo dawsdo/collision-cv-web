@@ -21,11 +21,15 @@ export type CollisionRisk = {
   risk: boolean
 }
 
-export type VideoFrame = {
-  timestamp: number
+/** Everything the overlay draws for one moment in time. */
+export type SceneFrame = {
   detections: Detection[]
   proximity: ProximityPair[]
   collisions: CollisionRisk[]
+}
+
+export type VideoFrame = SceneFrame & {
+  timestamp: number
 }
 
 export type ImageResponse = {

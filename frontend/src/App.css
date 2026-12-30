@@ -594,7 +594,7 @@
   display: block;
 }
 
-.live-overlay {
+.scene-overlay {
   position: absolute;
   top: 0;
   left: 0;

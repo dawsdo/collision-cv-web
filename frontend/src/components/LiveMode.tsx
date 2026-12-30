@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import BoundingBoxLayer from './BoundingBoxLayer'
+import SceneOverlay from './SceneOverlay'
 import { API_URL } from '../config'
 import { LiveStreamController } from '../lib/liveStream'
 import { useFrameCapture } from '../hooks/useFrameCapture'
@@ -196,17 +196,11 @@ export default function LiveMode() {
         {!isReady && <div className="live-waiting">Starting camera…</div>}
         <video ref={videoRef} className="live-video" muted playsInline />
         {isReady && latestDetection && (
-          <svg
-            className="live-overlay"
-            viewBox={`0 0 ${latestDetection.width} ${latestDetection.height}`}
-            preserveAspectRatio="none"
-          >
-            <BoundingBoxLayer
-              detections={latestDetection.detections}
-              imageHeight={latestDetection.height}
-              animate={false}
-            />
-          </svg>
+          <SceneOverlay
+            width={latestDetection.width}
+            height={latestDetection.height}
+            frame={{ detections: latestDetection.detections, proximity: [], collisions: [] }}
+          />
         )}
       </div>
     </div>
