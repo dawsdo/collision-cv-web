@@ -31,23 +31,12 @@ export default function LiveMode() {
   const [droppedFrames, setDroppedFrames] = useState(0)
 
   const controllerRef = useRef<LiveStreamController | null>(null)
-  const frameTimestampsRef = useRef<Map<number, number>>(new Map())
   const detectionCountRef = useRef(0)
   const detectionFpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  // Backpressure: frame_id currently awaiting a detection response, or null when idle.
-  const inFlightFrameIdRef = useRef<number | null>(null)
   const droppedCountRef = useRef(0)
 
   const handleFrame = useCallback((blob: Blob, frameId: number) => {
-    // Skip-if-busy: while a frame is in flight, drop newly captured frames
-    // instead of queueing them. Keeps end-to-end latency bounded by one frame.
-    if (inFlightFrameIdRef.current !== null) {
-      droppedCountRef.current++
-      return
-    }
-    inFlightFrameIdRef.current = frameId
-    frameTimestampsRef.current.set(frameId, performance.now())
-    void controllerRef.current?.sendFrame(blob, frameId)
+    if (controllerRef.current?.sendFrame(blob, frameId) === 'busy') droppedCountRef.current++
   }, [])
 
   const stopEverything = useCallback(() => {
@@ -58,9 +47,7 @@ export default function LiveMode() {
       clearInterval(detectionFpsIntervalRef.current)
       detectionFpsIntervalRef.current = null
     }
-    frameTimestampsRef.current.clear()
     detectionCountRef.current = 0
-    inFlightFrameIdRef.current = null
     droppedCountRef.current = 0
     setConnected(false)
     setLatestDetection(null)
@@ -97,15 +84,12 @@ export default function LiveMode() {
     const controller = new LiveStreamController(API_URL, {
       onConnect: () => setConnected(true),
       onDisconnect: () => setConnected(false),
-      onDetections: data => {
+      onThrottled: () => {
+        droppedCountRef.current++
+      },
+      onDetections: (data, latency) => {
         detectionCountRef.current++
-        // Response arrived: pipeline is idle again, so the next captured frame can be sent.
-        inFlightFrameIdRef.current = null
-        const sentAt = frameTimestampsRef.current.get(data.frame_id)
-        if (sentAt != null) {
-          setLatencyMs(Math.round(performance.now() - sentAt))
-          frameTimestampsRef.current.delete(data.frame_id)
-        }
+        setLatencyMs(Math.round(latency))
         setLatestDetection(data)
       },
       onError: failWith,
