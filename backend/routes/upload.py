@@ -9,6 +9,9 @@ from ml.collision import compute_collision_risks
 from ml.detector import get_detector
 from ml.perimeter import compute_proximity_pairs
 from ml.tracker import IoUTracker
+from routes.filetype import SIGNATURE_BYTES, sniff_kind
+
+logger = logging.getLogger(__name__)
 
 upload_bp = Blueprint("upload", __name__)
 
@@ -32,7 +35,16 @@ def upload():
             }
         ), 400
 
+    # The name is only a claim, so check that the content is an image or video too.
+    head = file.stream.read(SIGNATURE_BYTES)
+    file.stream.seek(0)
+    expected_kind = "image" if ext in IMAGE_EXTENSIONS else "video"
+    if sniff_kind(head) != expected_kind:
+        kinds = "a JPEG or PNG image" if expected_kind == "image" else "a video"
+        return jsonify({"error": f"This {ext} file isn't really {kinds}"}), 400
+
     tmp_path = None
+    cap = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp_path = tmp.name
@@ -42,6 +54,8 @@ def upload():
 
         if ext in IMAGE_EXTENSIONS:
             image = cv2.imread(tmp_path)
+            if image is None:
+                return jsonify({"error": "This image can't be read"}), 400
             height, width = image.shape[:2]
             detections = detector.detect(image)
             return jsonify(
@@ -55,17 +69,19 @@ def upload():
 
         # Video processing
         cap = cv2.VideoCapture(tmp_path)
+        if not cap.isOpened():
+            return jsonify({"error": "This video can't be read"}), 400
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        # Some files, such as WebM recorded in a browser, don't say how long they
+        # are, and OpenCV then reports a negative count.
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        duration = total_frames / fps
+        duration = total_frames / fps if total_frames > 0 else None
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-        if duration > MAX_VIDEO_SECONDS:
-            cap.release()
-            return jsonify(
-                {"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit ({duration:.1f}s)"}
-            ), 400
+        too_long = jsonify({"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit"}), 400
+        if duration is not None and duration > MAX_VIDEO_SECONDS:
+            return too_long
 
         frame_interval = max(1, int(fps / 3))  # sample 3 frames per second
         # Real seconds between sampled frames; matches the tracker's velocity step.
@@ -78,6 +94,9 @@ def upload():
             ret, frame = cap.read()
             if not ret:
                 break
+            # The stated length can be missing or wrong, so check as it goes too.
+            if frame_idx / fps > MAX_VIDEO_SECONDS:
+                return too_long
             if frame_idx % frame_interval == 0:
                 timestamp = frame_idx / fps
                 detections = detector.detect(frame)
@@ -96,20 +115,23 @@ def upload():
                 )
             frame_idx += 1
 
-        cap.release()
         return jsonify(
             {
                 "type": "video",
                 "frames": frames,
-                "duration": round(duration, 3),
+                "duration": round(duration or frame_idx / fps, 3),
                 "width": width,
                 "height": height,
             }
         )
 
-    except Exception as exc:
-        logging.exception("Upload processing failed")
-        return jsonify({"error": f"Processing failed: {type(exc).__name__}"}), 500
+    except Exception:
+        # The details stay in the server log; clients get a generic message.
+        logger.exception("Upload processing failed")
+        return jsonify({"error": "Processing failed"}), 500
     finally:
+        # Release first: Windows won't delete a file that is still open.
+        if cap is not None:
+            cap.release()
         if tmp_path and os.path.exists(tmp_path):
             os.unlink(tmp_path)
