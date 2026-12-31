@@ -1,4 +1,5 @@
 import { API_URL } from '../config'
+import { isUploadResponse } from '../lib/parse'
 import type { UploadResponse } from '../types/detections'
 
 export async function uploadFile(file: File): Promise<UploadResponse> {
@@ -17,5 +18,7 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
     throw new Error(`Server error ${res.status}: ${text}`)
   }
 
-  return res.json() as Promise<UploadResponse>
+  const data: unknown = await res.json().catch(() => null)
+  if (!isUploadResponse(data)) throw new Error('Unexpected reply from the server')
+  return data
 }
