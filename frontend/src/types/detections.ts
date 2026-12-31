@@ -32,6 +32,14 @@ export type VideoFrame = SceneFrame & {
   timestamp: number
 }
 
+/** The server's reply to one live webcam frame. */
+export type LiveFrame = SceneFrame & {
+  frame_id: number
+  width: number
+  height: number
+  inference_time_ms: number
+}
+
 export type ImageResponse = {
   type: 'image'
   detections: Detection[]

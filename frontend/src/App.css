@@ -614,3 +614,45 @@
   color: var(--text-dim);
   z-index: 1;
 }
+
+/* Collision warnings under the live video */
+
+.live-warnings {
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.live-warnings > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.live-warnings--active {
+  border-color: var(--error);
+  color: var(--text-primary);
+}
+
+.live-warnings strong {
+  font-weight: 600;
+  color: var(--error);
+}
+
+.live-warnings__time {
+  font-family: var(--font-mono);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

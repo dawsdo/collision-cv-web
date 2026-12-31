@@ -1,16 +1,10 @@
 import { io, Socket } from 'socket.io-client'
-import type { Detection } from '../types/detections'
+import type { LiveFrame } from '../types/detections'
 
 interface LiveStreamCallbacks {
   onConnect: () => void
   onDisconnect: () => void
-  onDetections: (data: {
-    frame_id: number
-    detections: Detection[]
-    width: number
-    height: number
-    inference_time_ms: number
-  }, latencyMs: number) => void
+  onDetections: (frame: LiveFrame, latencyMs: number) => void
   /** The server turned the frame away without processing it. */
   onThrottled: () => void
   onError: (error: string) => void
@@ -47,10 +41,10 @@ export class LiveStreamController {
       this.callbacks.onDisconnect()
     })
     this.socket.on('connect_error', (err: Error) => this.callbacks.onError(err.message))
-    this.socket.on('detections', (data) => {
+    this.socket.on('detections', (frame: LiveFrame) => {
       const latencyMs = this.inFlightSince === null ? 0 : performance.now() - this.inFlightSince
       this.inFlightSince = null
-      this.callbacks.onDetections(data, latencyMs)
+      this.callbacks.onDetections(frame, latencyMs)
     })
     this.socket.on('frame_throttled', () => {
       this.inFlightSince = null

@@ -1,23 +1,18 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
+import LiveWarnings from './LiveWarnings'
 import SceneOverlay from './SceneOverlay'
 import { API_URL } from '../config'
 import { LiveStreamController } from '../lib/liveStream'
 import { useFrameCapture } from '../hooks/useFrameCapture'
-import type { Detection } from '../types/detections'
+import { updateWarnings } from '../lib/warnings'
+import type { CollisionWarning } from '../lib/warnings'
+import type { LiveFrame } from '../types/detections'
 
 const FPS = 10
 const JPEG_QUALITY = 0.7
 
 type LiveState = 'idle' | 'active' | 'error'
-
-interface DetectionResult {
-  frame_id: number
-  detections: Detection[]
-  width: number
-  height: number
-  inference_time_ms: number
-}
 
 export default function LiveMode() {
   const [liveState, setLiveState] = useState<LiveState>('idle')
@@ -25,7 +20,8 @@ export default function LiveMode() {
   const [capturing, setCapturing] = useState(false)
 
   const [connected, setConnected] = useState(false)
-  const [latestDetection, setLatestDetection] = useState<DetectionResult | null>(null)
+  const [latestFrame, setLatestFrame] = useState<LiveFrame | null>(null)
+  const [warnings, setWarnings] = useState<CollisionWarning[]>([])
   const [detectionFPS, setDetectionFPS] = useState(0)
   const [latencyMs, setLatencyMs] = useState<number | null>(null)
   const [droppedFrames, setDroppedFrames] = useState(0)
@@ -50,7 +46,8 @@ export default function LiveMode() {
     detectionCountRef.current = 0
     droppedCountRef.current = 0
     setConnected(false)
-    setLatestDetection(null)
+    setLatestFrame(null)
+    setWarnings([])
     setDetectionFPS(0)
     setLatencyMs(null)
     setDroppedFrames(0)
@@ -83,14 +80,21 @@ export default function LiveMode() {
 
     const controller = new LiveStreamController(API_URL, {
       onConnect: () => setConnected(true),
-      onDisconnect: () => setConnected(false),
+      onDisconnect: () => {
+        setConnected(false)
+        // Old boxes and warnings would look current over the moving video.
+        setLatestFrame(null)
+        setWarnings([])
+      },
       onThrottled: () => {
         droppedCountRef.current++
       },
       onDetections: (data, latency) => {
         detectionCountRef.current++
+        const now = performance.now()
         setLatencyMs(Math.round(latency))
-        setLatestDetection(data)
+        setLatestFrame(data)
+        setWarnings(previous => updateWarnings(previous, data, now))
       },
       onError: failWith,
     })
@@ -114,7 +118,7 @@ export default function LiveMode() {
       <div className="live-mode-card">
         <p className="live-mode-card__title">Live Detection</p>
         <p className="live-mode-card__desc">
-          Real-time webcam analysis · YOLOv8 inference · 10 FPS capture
+          Webcam detection, tracking and collision warnings · YOLOv8 · 10 FPS capture
         </p>
         <motion.button
           className="live-btn live-btn--primary"
@@ -195,14 +199,11 @@ export default function LiveMode() {
       <div className="live-video-container">
         {!isReady && <div className="live-waiting">Starting camera…</div>}
         <video ref={videoRef} className="live-video" muted playsInline />
-        {isReady && latestDetection && (
-          <SceneOverlay
-            width={latestDetection.width}
-            height={latestDetection.height}
-            frame={{ detections: latestDetection.detections, proximity: [], collisions: [] }}
-          />
+        {isReady && latestFrame && (
+          <SceneOverlay width={latestFrame.width} height={latestFrame.height} frame={latestFrame} />
         )}
       </div>
+      <LiveWarnings warnings={warnings} />
     </div>
   )
 }
