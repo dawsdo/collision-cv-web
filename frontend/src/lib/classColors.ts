@@ -10,3 +10,9 @@ export const CLASS_COLORS: Record<string, string> = {
 export function getClassColor(className: string): string {
   return CLASS_COLORS[className] ?? '#6b7280'
 }
+
+/** Text color that reads well on top of a class color. */
+export function getLabelTextColor(className: string): string {
+  // Every class color is light enough for dark text, except person and the fallback.
+  return className in CLASS_COLORS && className !== 'person' ? '#0a0a0a' : '#ffffff'
+}

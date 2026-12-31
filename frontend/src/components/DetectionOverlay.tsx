@@ -11,7 +11,7 @@ type Props = {
 export default function DetectionOverlay({ imageUrl, width, height, detections }: Props) {
   return (
     <div className="detection-container">
-      <img src={imageUrl} alt="Uploaded" style={{ width: '100%', display: 'block' }} />
+      <img src={imageUrl} alt="Your upload" style={{ width: '100%', display: 'block' }} />
       <SceneOverlay width={width} height={height} frame={{ detections, proximity: [], collisions: [] }} />
     </div>
   )

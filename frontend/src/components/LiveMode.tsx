@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import LiveWarnings from './LiveWarnings'
+import OverlayKey from './OverlayKey'
 import SceneOverlay from './SceneOverlay'
 import { API_URL } from '../config'
 import { LiveStreamController } from '../lib/liveStream'
@@ -18,6 +19,7 @@ export default function LiveMode() {
   const [liveState, setLiveState] = useState<LiveState>('idle')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
+  const reduceMotion = useReducedMotion()
 
   const [connected, setConnected] = useState(false)
   const [latestFrame, setLatestFrame] = useState<LiveFrame | null>(null)
@@ -137,7 +139,7 @@ export default function LiveMode() {
     return (
       <div className="live-mode-card live-mode-card--error">
         <p className="live-mode-card__title">Live Detection</p>
-        <p className="live-mode-card__error">{errorMsg ?? 'An unknown error occurred.'}</p>
+        <p className="live-mode-card__error" role="alert">{errorMsg ?? 'An unknown error occurred.'}</p>
         <button
           className="live-btn live-btn--secondary"
           onClick={() => {
@@ -161,7 +163,7 @@ export default function LiveMode() {
             <motion.span
               className="live-stat__dot"
               style={{ background: connected ? '#4ade80' : '#f59e0b' }}
-              animate={connected ? {
+              animate={connected && !reduceMotion ? {
                 boxShadow: [
                   '0 0 0 0 rgba(74,222,128,0)',
                   '0 0 0 6px rgba(74,222,128,0.2)',
@@ -204,6 +206,7 @@ export default function LiveMode() {
         )}
       </div>
       <LiveWarnings warnings={warnings} />
+      <OverlayKey />
     </div>
   )
 }

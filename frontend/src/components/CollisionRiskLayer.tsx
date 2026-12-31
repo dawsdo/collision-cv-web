@@ -4,9 +4,13 @@ import { placePairs } from '../lib/pairs'
 interface Props {
   detections: Detection[]
   risks: CollisionRisk[]
+  imageHeight: number
 }
 
-export default function CollisionRiskLayer({ detections, risks }: Props) {
+export default function CollisionRiskLayer({ detections, risks, imageHeight }: Props) {
+  // Scales with the frame, like the box labels, so it stays readable in HD video.
+  const fontSize = Math.max(imageHeight * 0.0225, 13)
+
   return (
     <>
       {placePairs(detections, risks).map(({ key, pair, from, to }) => (
@@ -21,11 +25,15 @@ export default function CollisionRiskLayer({ detections, risks }: Props) {
           />
           <text
             x={(from.x + to.x) / 2}
-            y={(from.y + to.y) / 2 - 8}
+            y={(from.y + to.y) / 2 - fontSize * 0.6}
             fill="rgba(248,113,113,0.95)"
-            fontSize={13}
+            fontSize={fontSize}
             fontFamily="'JetBrains Mono', monospace"
+            fontWeight="600"
             textAnchor="middle"
+            stroke="rgba(0,0,0,0.75)"
+            strokeWidth={fontSize * 0.2}
+            paintOrder="stroke"
           >
             {pair.ttc.toFixed(1)}s
           </text>

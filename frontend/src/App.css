@@ -142,8 +142,10 @@
   cursor: default;
 }
 
-.upload-zone__input {
-  display: none;
+/* The file input is hidden, so its label shows the focus ring. */
+.upload-zone:has(:focus-visible) {
+  outline: 2px solid var(--text-bright);
+  outline-offset: 3px;
 }
 
 .upload-zone__title {
@@ -398,6 +400,7 @@
   transform: translate(-50%, -50%);
   cursor: grab;
   z-index: 2;
+  touch-action: none;
   transition: box-shadow 150ms ease;
 }
 
@@ -611,7 +614,7 @@
   justify-content: center;
   font-size: 13px;
   font-family: var(--font-mono);
-  color: var(--text-dim);
+  color: var(--text-muted);
   z-index: 1;
 }
 
@@ -655,4 +658,41 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* Key for the lines drawn between objects */
+
+.overlay-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 24px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.overlay-key__line {
+  display: inline-block;
+  width: 24px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.overlay-key__line--close {
+  border-top: 2px dashed rgb(250, 204, 21);
+}
+
+.overlay-key__line--risk {
+  border-top: 3px solid var(--error);
+}
+
+@media (max-width: 600px) {
+  .app {
+    padding: 0 16px;
+  }
+
+  .upload-zone,
+  .live-mode-card {
+    padding: 40px 20px;
+  }
 }

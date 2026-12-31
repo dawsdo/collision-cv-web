@@ -16,9 +16,10 @@ export default function SceneOverlay({ width, height, frame }: Props) {
       className="scene-overlay"
       viewBox={`0 0 ${width} ${height}`}
       xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
     >
       <ProximityLayer detections={frame.detections} pairs={frame.proximity} />
-      <CollisionRiskLayer detections={frame.detections} risks={frame.collisions} />
+      <CollisionRiskLayer detections={frame.detections} risks={frame.collisions} imageHeight={height} />
       <BoundingBoxLayer detections={frame.detections} imageHeight={height} />
     </svg>
   )

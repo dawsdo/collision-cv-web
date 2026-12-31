@@ -79,22 +79,39 @@ export default function VideoOverlay({ videoUrl, width, height, frames, duration
     seekFromClientX(e.clientX)
   }
 
-  const onThumbMouseDown = (e: React.MouseEvent) => {
+  // Left and right step by one second, Home and End jump to either end.
+  const onThumbKeyDown = (e: React.KeyboardEvent) => {
+    const video = videoRef.current
+    if (!video || e.altKey || e.ctrlKey || e.metaKey) return
+    const target = {
+      ArrowLeft: video.currentTime - 1,
+      ArrowRight: video.currentTime + 1,
+      Home: 0,
+      End: duration,
+    }[e.key]
+    if (target === undefined) return
+    e.preventDefault()
+    video.currentTime = Math.max(0, Math.min(duration, target))
+  }
+
+  const onThumbPointerDown = (e: React.PointerEvent) => {
     e.preventDefault()
     e.stopPropagation()
     isDragging.current = true
     wasPlayingBeforeDrag.current = isPlaying
     videoRef.current?.pause()
 
-    const onMouseMove = (ev: MouseEvent) => seekFromClientX(ev.clientX)
-    const onMouseUp = () => {
+    const onPointerMove = (ev: PointerEvent) => seekFromClientX(ev.clientX)
+    const onPointerUp = () => {
       isDragging.current = false
       if (wasPlayingBeforeDrag.current) videoRef.current?.play()
-      document.removeEventListener('mousemove', onMouseMove)
-      document.removeEventListener('mouseup', onMouseUp)
+      document.removeEventListener('pointermove', onPointerMove)
+      document.removeEventListener('pointerup', onPointerUp)
+      document.removeEventListener('pointercancel', onPointerUp)
     }
-    document.addEventListener('mousemove', onMouseMove)
-    document.addEventListener('mouseup', onMouseUp)
+    document.addEventListener('pointermove', onPointerMove)
+    document.addEventListener('pointerup', onPointerUp)
+    document.addEventListener('pointercancel', onPointerUp)
   }
 
   const progress = duration > 0 ? currentTime / duration : 0
@@ -153,7 +170,15 @@ export default function VideoOverlay({ videoUrl, width, height, frames, duration
           <div
             className="scrubber-thumb"
             style={{ left: `${progress * 100}%` }}
-            onMouseDown={onThumbMouseDown}
+            role="slider"
+            tabIndex={0}
+            aria-label="Position in the video"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentTime)}
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+            onKeyDown={onThumbKeyDown}
+            onPointerDown={onThumbPointerDown}
             onClick={(e) => e.stopPropagation()}
           />
         </div>

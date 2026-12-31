@@ -60,6 +60,11 @@ function isVideoFrame(value: unknown): value is VideoFrame {
   return hasNumbers(value, 'timestamp') && isSceneFrame(value)
 }
 
+/** The message in an `{ error: "..." }` payload, or null if it has none. */
+export function errorText(value: unknown): string | null {
+  return isObject(value) && typeof value.error === 'string' ? value.error : null
+}
+
 export function isLiveFrame(value: unknown): value is LiveFrame {
   return hasNumbers(value, 'frame_id', 'width', 'height', 'inference_time_ms') && isSceneFrame(value)
 }

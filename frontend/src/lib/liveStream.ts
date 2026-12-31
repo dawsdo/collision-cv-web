@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client'
 import type { Socket } from 'socket.io-client'
-import { isLiveFrame } from './parse'
+import { errorText, isLiveFrame } from './parse'
 import type { LiveFrame } from '../types/detections'
 
 // Payloads stay unknown until they have been checked.
@@ -15,11 +15,6 @@ interface ClientEvents {
 }
 
 type LiveSocket = Socket<ServerEvents, ClientEvents>
-
-function errorText(payload: unknown): string {
-  if (typeof payload === 'object' && payload !== null && 'error' in payload) return String(payload.error)
-  return 'unknown error'
-}
 
 interface LiveStreamCallbacks {
   onConnect: () => void
@@ -60,7 +55,9 @@ export class LiveStreamController {
       this.inFlightSince = null
       this.callbacks.onDisconnect()
     })
-    this.socket.on('connect_error', (err: Error) => this.callbacks.onError(err.message))
+    this.socket.on('connect_error', () =>
+      this.callbacks.onError("Can't reach the backend. Check that it's running, then try again."),
+    )
     this.socket.on('detections', payload => {
       const latencyMs = this.inFlightSince === null ? 0 : performance.now() - this.inFlightSince
       this.inFlightSince = null
@@ -73,7 +70,7 @@ export class LiveStreamController {
     })
     this.socket.on('detection_error', payload => {
       this.inFlightSince = null
-      this.callbacks.onError(`Detection failed: ${errorText(payload)}`)
+      this.callbacks.onError(`Detection failed: ${errorText(payload) ?? 'unknown error'}`)
     })
   }
 

@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { API_URL } from '../config'
 
 type Status = 'checking' | 'connected' | 'unreachable'
+
+const POLL_INTERVAL_MS = 15_000
 
 const LABELS: Record<Status, string> = {
   checking:    'checking...',
@@ -12,6 +14,7 @@ const LABELS: Record<Status, string> = {
 
 export default function BackendStatus() {
   const [status, setStatus] = useState<Status>('checking')
+  const reduceMotion = useReducedMotion()
 
   useEffect(() => {
     const check = async () => {
@@ -22,12 +25,14 @@ export default function BackendStatus() {
         setStatus('unreachable')
       }
     }
-    check()
+    void check()
+    const timer = setInterval(() => void check(), POLL_INTERVAL_MS)
+    return () => clearInterval(timer)
   }, [])
 
   return (
-    <div className={`backend-status backend-status--${status}`}>
-      {status === 'connected' ? (
+    <div className={`backend-status backend-status--${status}`} role="status">
+      {status === 'connected' && !reduceMotion ? (
         <motion.span
           className="backend-status__dot"
           animate={{
@@ -42,7 +47,10 @@ export default function BackendStatus() {
       ) : (
         <span className="backend-status__dot" />
       )}
-      <span className="backend-status__label">{LABELS[status]}</span>
+      <span className="backend-status__label">
+        <span className="visually-hidden">Backend </span>
+        {LABELS[status]}
+      </span>
     </div>
   )
 }

@@ -6,7 +6,7 @@
   --bg-elevated-hi:  #1a1a1a;
   --text-primary:    #e8e8e8;
   --text-bright:     #ffffff;
-  --text-muted:      #707070;
+  --text-muted:      #8f8f8f;
   --text-dim:        #4a4a4a;
   --accent:          #ffffff;
   --accent-faint:    rgba(255, 255, 255, 0.06);
@@ -24,6 +24,12 @@
   padding: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* One focus ring for everything that takes keyboard focus. */
+:focus-visible {
+  outline: 2px solid var(--text-bright);
+  outline-offset: 3px;
 }
 
 html {

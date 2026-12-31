@@ -1,10 +1,11 @@
 import { useState, useRef } from 'react'
 import type { DragEvent, ChangeEvent } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { uploadFile } from '../api/upload'
 import type { UploadResponse } from '../types/detections'
 import DetectionOverlay from './DetectionOverlay'
 import DetectionLegend from './DetectionLegend'
+import OverlayKey from './OverlayKey'
 import VideoOverlay from './VideoOverlay'
 
 type UploadState =
@@ -29,6 +30,7 @@ export default function UploadMode() {
   const [dragOver, setDragOver] = useState(false)
   const [imageUrl, setImageUrl] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const reduceMotion = useReducedMotion()
 
   const handleFile = async (file: File) => {
     setImageUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null })
@@ -81,13 +83,13 @@ export default function UploadMode() {
       <div className="upload-mode">
         <div className="upload-zone upload-zone--processing">
           <p className="upload-zone__filename">{state.filename}</p>
-          <div className="upload-zone__processing">
+          <div className="upload-zone__processing" role="status">
             Processing
             {[0, 1, 2].map(i => (
               <motion.span
                 key={i}
                 className="processing-dot"
-                animate={{ opacity: [0.2, 1, 0.2] }}
+                animate={reduceMotion ? {} : { opacity: [0.2, 1, 0.2] }}
                 transition={{ duration: 1.2, repeat: Infinity, delay: i * 0.2, ease: 'easeInOut' }}
               />
             ))}
@@ -138,6 +140,7 @@ export default function UploadMode() {
               frames={result.frames}
               duration={result.duration}
             />
+            <OverlayKey />
             <DetectionLegend detections={allDetections} />
             <button className="upload-btn" onClick={reset}>
               Upload another
@@ -152,7 +155,7 @@ export default function UploadMode() {
 
   return (
     <div className="upload-mode">
-      <motion.div
+      <motion.label
         className={[
           'upload-zone',
           dragOver ? 'upload-zone--drag-over' : '',
@@ -162,7 +165,6 @@ export default function UploadMode() {
           .join(' ')}
         animate={{ scale: dragOver ? 1.005 : 1 }}
         transition={{ duration: 0.15, ease: 'easeOut' }}
-        onClick={() => inputRef.current?.click()}
         onDrop={onDrop}
         onDragOver={onDragOver}
         onDragLeave={() => setDragOver(false)}
@@ -171,22 +173,25 @@ export default function UploadMode() {
           ref={inputRef}
           type="file"
           accept=".jpg,.jpeg,.png,.mp4,.mov,.webm"
-          className="upload-zone__input"
+          className="visually-hidden"
           onChange={onInputChange}
         />
         {isError ? (
-          <p className="upload-zone__error">{state.message}</p>
+          <>
+            <span className="upload-zone__error" role="alert">{state.message}</span>
+            <span className="upload-zone__subtitle">Choose or drop another file to try again</span>
+          </>
         ) : (
           <>
-            <p className="upload-zone__title">
-              Drag an image or video to analyze
-            </p>
-            <p className="upload-zone__subtitle">
-              JPG, PNG, MP4, MOV, WebM · up to 60s
-            </p>
+            <span className="upload-zone__title">
+              Choose an image or video, or drop one here
+            </span>
+            <span className="upload-zone__subtitle">
+              JPG, PNG, MP4, MOV, WebM · video up to 60s
+            </span>
           </>
         )}
-      </motion.div>
+      </motion.label>
     </div>
   )
 }

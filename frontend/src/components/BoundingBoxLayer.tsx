@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion'
 import type { Detection } from '../types/detections'
-import { getClassColor } from '../lib/classColors'
+import { getClassColor, getLabelTextColor } from '../lib/classColors'
 
 interface LabelRect {
   x: number
@@ -54,7 +54,7 @@ export default function BoundingBoxLayer({ detections, imageHeight, animate = fa
             <text
               x={candidate.x + padding}
               y={candidate.y + fontSize + padding}
-              fill="white"
+              fill={getLabelTextColor(det.class)}
               fontSize={fontSize}
               fontFamily="'JetBrains Mono', 'SF Mono', monospace"
               fontWeight="500"
