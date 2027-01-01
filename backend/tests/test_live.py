@@ -4,12 +4,8 @@ import random
 
 import pytest
 
-from ml.live import (
-    MAX_TRACKING_GAP_SECONDS,
-    MIN_FRAME_INTERVAL,
-    LiveSession,
-    LiveSessions,
-)
+from ml.live import MIN_FRAME_INTERVAL, LiveSession, LiveSessions
+from ml.tracker import MAX_TRACKING_GAP_SECONDS
 
 # --- frame limits ----------------------------------------------------------
 

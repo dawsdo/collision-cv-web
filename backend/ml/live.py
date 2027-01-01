@@ -4,20 +4,14 @@ import threading
 
 from ml.collision import compute_collision_risks
 from ml.perimeter import compute_proximity_pairs
-from ml.tracker import IoUTracker
+from ml.tracker import (
+    MAX_TRACKING_GAP_SECONDS,
+    TRACKER_FRAME_SECONDS,
+    IoUTracker,
+)
 
 MAX_FRAMES_PER_SECOND = 15
 MIN_FRAME_INTERVAL = 1 / MAX_FRAMES_PER_SECOND
-
-# The tracker measures time in frames, and its noise settings are tuned for
-# uploaded video, which is sampled 3 times a second. Live frames come faster and
-# unevenly, so the real time between them is converted to that same unit. Both
-# modes then share one set of settings and one meaning of velocity.
-TRACKER_FRAME_SECONDS = 1 / 3
-
-# After a pause this long (a stalled camera, a hidden tab) old positions say
-# little about new ones, so tracking starts over instead of guessing.
-MAX_TRACKING_GAP_SECONDS = 2.0
 
 
 class LiveSession:

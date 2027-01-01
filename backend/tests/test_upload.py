@@ -1,4 +1,5 @@
 import io
+import itertools
 import tempfile
 
 import cv2
@@ -164,8 +165,8 @@ def test_image_result(client):
     assert [d["class"] for d in data["detections"]] == ["car", "car"]
 
 
-# Sampled every 10th frame at 30 fps, and every single frame at 5 fps.
-@pytest.mark.parametrize(("fps", "sampled"), [(30, 6), (5, 10)])
+# Three samples a second, or the first frame after each third when frames are sparse.
+@pytest.mark.parametrize(("fps", "sampled"), [(30, 6), (25, 6), (5, 6)])
 def test_video_warns_about_two_cars_driving_at_each_other(
     client, temp_files, fps, sampled
 ):
@@ -203,13 +204,22 @@ def test_video_over_the_time_limit_is_rejected(client, monkeypatch, temp_files):
 class VideoWithoutLength:
     """Wraps a real capture, but reports no length, as WebM recordings can."""
 
+    stated_fps = None  # None to report the real one
+
     def __init__(self, path):
         self.real = REAL_CAPTURE(path)
 
     def get(self, prop):
         if prop == cv2.CAP_PROP_FRAME_COUNT:
             return -2.7670116110564326e17  # what OpenCV returned for such a file
+        if prop == cv2.CAP_PROP_FPS and self.stated_fps:
+            return self.stated_fps
+        if prop == cv2.CAP_PROP_POS_MSEC:
+            return self.milliseconds(self.real.get(prop))
         return self.real.get(prop)
+
+    def milliseconds(self, real):
+        return real
 
     def __getattr__(self, name):
         return getattr(self.real, name)
@@ -226,3 +236,72 @@ def test_video_without_a_stated_length(client, monkeypatch, temp_files):
     response = post(client, content, "clip.webm")
     assert response.status_code == 400
     assert "limit" in response.json["error"]
+
+
+class BrowserRecording(VideoWithoutLength):
+    """States 1000 fps, as OpenCV reports for some WebM files recorded in Chrome."""
+
+    stated_fps = 1000
+
+
+def test_a_wrong_stated_frame_rate_does_not_change_the_result(
+    client, monkeypatch, temp_files
+):
+    paths = [lambda t: 90 + 80 * t, lambda t: 550 - 80 * t]
+    content = video(temp_files, 2, paths)
+    expected = post(client, content, "clip.mp4").json
+    monkeypatch.setattr(cv2, "VideoCapture", BrowserRecording)
+    assert post(client, content, "clip.webm").json == expected
+
+
+class SlowsDown(VideoWithoutLength):
+    """The first second plays as recorded, then each frame lasts four times as long."""
+
+    def milliseconds(self, real):
+        return real if real <= 1000 else 1000 + 4 * (real - 1000)
+
+
+def test_time_follows_the_frames_when_the_rate_changes(client, monkeypatch, temp_files):
+    monkeypatch.setattr(cv2, "VideoCapture", SlowsDown)
+
+    def stretched(t):
+        return t if t <= 1 else 1 + 4 * (t - 1)
+
+    # In real time: edges 400 px apart, closing at a steady 80 px a second.
+    paths = [lambda t: 90 + 40 * stretched(t), lambda t: 550 - 40 * stretched(t)]
+    data = post(client, video(temp_files, 2, paths), "clip.webm").json
+    assert data["duration"] == pytest.approx(5, abs=0.1)
+    assert len(data["frames"]) == 15
+    last = data["frames"][-1]
+    assert last["timestamp"] == pytest.approx(4.7, abs=0.1)
+    contact_in = 5 - last["timestamp"]
+    assert last["collisions"][0]["ttc"] == pytest.approx(contact_in, abs=0.1)
+    monkeypatch.setattr(upload, "MAX_VIDEO_SECONDS", 4)
+    assert post(client, video(temp_files, 2, paths), "clip.webm").status_code == 400
+
+
+class LongFirstFrame(VideoWithoutLength):
+    """The first frame lasts 0.65 seconds. The rest follow at 30 a second."""
+
+    def milliseconds(self, real):
+        return real if real == 0 else real + 650 - 1000 / 30
+
+
+def test_a_late_frame_does_not_bring_two_samples_close_together(
+    client, monkeypatch, temp_files
+):
+    monkeypatch.setattr(cv2, "VideoCapture", LongFirstFrame)
+    data = post(client, video(temp_files, 2, [lambda t: 200]), "clip.webm").json
+    times = [frame["timestamp"] for frame in data["frames"]]
+    assert times[1] == pytest.approx(0.65, abs=0.001)
+    assert min(b - a for a, b in itertools.pairwise(times)) > 0.3
+
+
+def test_a_video_without_timestamps_falls_back_on_its_frame_rate(
+    client, monkeypatch, temp_files
+):
+    monkeypatch.setattr(VideoWithoutLength, "milliseconds", lambda self, real: 0.0)
+    monkeypatch.setattr(cv2, "VideoCapture", VideoWithoutLength)
+    data = post(client, video(temp_files, 2, [lambda t: 200]), "clip.webm").json
+    assert data["duration"] == pytest.approx(2)
+    assert len(data["frames"]) == 6

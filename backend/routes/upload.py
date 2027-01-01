@@ -8,7 +8,11 @@ from flask import Blueprint, jsonify, request
 from ml.collision import compute_collision_risks
 from ml.detector import get_detector
 from ml.perimeter import compute_proximity_pairs
-from ml.tracker import IoUTracker
+from ml.tracker import (
+    MAX_TRACKING_GAP_SECONDS,
+    TRACKER_FRAME_SECONDS,
+    IoUTracker,
+)
 from routes.filetype import SIGNATURE_BYTES, sniff_kind
 
 logger = logging.getLogger(__name__)
@@ -19,6 +23,8 @@ ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".mp4", ".mov", ".webm"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
 MAX_VIDEO_SECONDS = 60
+# Timestamps are rounded in the file, so a frame may seem to come this much early.
+TIMESTAMP_ROUNDING_SECONDS = 0.002
 
 
 @upload_bp.post("/api/upload")
@@ -75,51 +81,79 @@ def upload():
         # Some files, such as WebM recorded in a browser, don't say how long they
         # are, and OpenCV then reports a negative count.
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        duration = total_frames / fps if total_frames > 0 else None
+        stated_seconds = total_frames / fps if total_frames > 0 else 0
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
         too_long = jsonify({"error": f"Video exceeds {MAX_VIDEO_SECONDS}s limit"}), 400
-        if duration is not None and duration > MAX_VIDEO_SECONDS:
+        if stated_seconds > MAX_VIDEO_SECONDS:
             return too_long
 
-        frame_interval = max(1, int(fps / 3))  # sample 3 frames per second
-        # Real seconds between sampled frames; matches the tracker's velocity step.
-        dt = frame_interval / fps
+        # Time comes from each frame's own timestamp, never from counting frames.
+        # Phones and browsers record at an uneven rate, and the rate stated in the
+        # file can be far off: 1000 fps is common for WebM recorded in a browser.
         tracker = IoUTracker()
         frames = []
-        frame_idx = 0
+        now = None  # seconds into the video of the current frame
+        frame_seconds = 1 / fps  # how long the latest frame lasted
+        next_sample = 0.0
+        last_tracked = None
 
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
+        # grab() moves to the next frame without the cost of converting it to an
+        # image, which only the sampled ones need.
+        while cap.grab():
+            previous, now = now, cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            if previous is not None:
+                if now <= previous:  # no usable timestamp, so fall back on the rate
+                    now = previous + 1 / fps
+                frame_seconds = now - previous
             # The stated length can be missing or wrong, so check as it goes too.
-            if frame_idx / fps > MAX_VIDEO_SECONDS:
+            if now > MAX_VIDEO_SECONDS:
                 return too_long
-            if frame_idx % frame_interval == 0:
-                timestamp = frame_idx / fps
-                detections = detector.detect(frame)
-                tracked = tracker.update(detections)
-                proximity = compute_proximity_pairs(tracked)
-                collisions = compute_collision_risks(
-                    tracked, tracker.velocities(), dt, (width, height)
-                )
-                frames.append(
-                    {
-                        "timestamp": round(timestamp, 3),
-                        "detections": tracked,
-                        "proximity": proximity,
-                        "collisions": collisions,
-                    }
-                )
-            frame_idx += 1
+            if now + TIMESTAMP_ROUNDING_SECONDS < next_sample:
+                continue
+            ok, frame = cap.retrieve()
+            if not ok:
+                continue
+
+            # Aim for even steps, but don't rush to catch up after a late frame: two
+            # samples close together say little about speed.
+            next_sample += TRACKER_FRAME_SECONDS
+            if next_sample < now + TRACKER_FRAME_SECONDS / 2:
+                next_sample = now + TRACKER_FRAME_SECONDS
+
+            elapsed = TRACKER_FRAME_SECONDS
+            if last_tracked is not None:
+                elapsed = now - last_tracked
+                if elapsed > MAX_TRACKING_GAP_SECONDS:
+                    tracker.clear()
+            last_tracked = now
+
+            tracked = tracker.update(
+                detector.detect(frame), elapsed / TRACKER_FRAME_SECONDS
+            )
+            frames.append(
+                {
+                    "timestamp": round(now, 3),
+                    "detections": tracked,
+                    "proximity": compute_proximity_pairs(tracked),
+                    "collisions": compute_collision_risks(
+                        tracked,
+                        tracker.velocities(),
+                        TRACKER_FRAME_SECONDS,
+                        (width, height),
+                    ),
+                }
+            )
+
+        if now is None:
+            return jsonify({"error": "This video can't be read"}), 400
 
         return jsonify(
             {
                 "type": "video",
                 "frames": frames,
-                "duration": round(duration or frame_idx / fps, 3),
+                "duration": round(now + frame_seconds, 3),
                 "width": width,
                 "height": height,
             }

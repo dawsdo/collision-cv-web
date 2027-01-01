@@ -1,5 +1,14 @@
 import numpy as np
 
+# The tracker counts time in frames, and its noise settings are tuned for frames this
+# far apart. Callers convert the real time between frames to this unit, so that
+# uploaded video and live mode share one set of settings and one meaning of velocity.
+TRACKER_FRAME_SECONDS = 1 / 3
+
+# After a gap this long old positions say little about new ones, so callers should
+# clear() the tracker instead of letting it guess.
+MAX_TRACKING_GAP_SECONDS = 2.0
+
 IOU_THRESHOLD = 0.3  # minimum overlap to consider a detection a match for a track
 # How far a new object may move per frame and still be recognized, in box widths
 # across and box heights down. See _first_move_distance.
