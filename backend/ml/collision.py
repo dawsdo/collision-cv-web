@@ -123,7 +123,8 @@ def compute_collision_risks(
                     returned by IoUTracker.update(). Every pair is checked, however
                     far apart: a fast object needs its warning while still distant.
       velocities  — {track_id: (vx, vy)} from IoUTracker.velocities(), in pixels
-                    per tracker frame.
+                    per tracker frame. Objects missing from it are skipped: their
+                    speed isn't known yet, which is not the same as standing still.
       dt          — seconds in one tracker frame, to express TTC in seconds.
       frame_size  — (width, height) of the picture, to recognize boxes it cuts off.
 
@@ -134,10 +135,11 @@ def compute_collision_risks(
       risk            — always True for entries in this list
     """
     risks = []
-    for i, a in enumerate(tracked):
-        for b in tracked[i + 1 :]:
-            vxa, vya = velocities.get(a["id"], (0.0, 0.0))
-            vxb, vyb = velocities.get(b["id"], (0.0, 0.0))
+    known = [t for t in tracked if t["id"] in velocities]
+    for i, a in enumerate(known):
+        for b in known[i + 1 :]:
+            vxa, vya = velocities[a["id"]]
+            vxb, vyb = velocities[b["id"]]
             rel_v = (vxb - vxa, vyb - vya)
 
             box_a, box_b = a["bbox"], b["bbox"]

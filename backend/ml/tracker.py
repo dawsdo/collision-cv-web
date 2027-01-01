@@ -1,6 +1,15 @@
 import numpy as np
 
 IOU_THRESHOLD = 0.3  # minimum overlap to consider a detection a match for a track
+# How far a new object may move per frame and still be recognized, in box widths
+# across and box heights down. See _first_move_distance.
+MAX_FIRST_MOVE = 1.5
+MAX_SIZE_CHANGE = 1.5  # and how much its width or height may change, as a ratio
+# How long an object is tracked, in frames, before its speed is believed. In sightings
+# that are close together in time, a pixel or two of jitter looks like fast motion.
+# Just under one frame, because evenly sampled frames are never exactly that far apart.
+MIN_SPEED_AGE = 0.95
+CHECKS_AFTER_JUMP = 2  # overlap matches that confirm a speed found by distance
 MAX_FRAMES_MISSING = 30  # drop a track unmatched for more than this many frames
 
 
@@ -172,6 +181,8 @@ class Track:
         self.class_name = detection["class"]
         self.frames_since_seen = 0.0
         self.age = 0.0
+        self.sightings = 1
+        self._checks_left = 1  # overlap matches until the speed is believed
         self.kf = KalmanBox(detection["bbox"])
 
     def predict(self, dt: float = 1.0):
@@ -179,11 +190,28 @@ class Track:
         self.kf.predict(dt)
         self.age += dt
 
-    def correct(self, detection: dict):
-        """Fuse a matched detection into the Kalman filter."""
+    def correct(self, detection: dict, by_distance: bool = False):
+        """
+        Fuse a matched detection into the Kalman filter.
+
+        One sighting says nothing about speed, so the speed counts as confirmed
+        once the object turns up where its track predicted, overlapping it. A match
+        by distance is only a guess, so after one it has to do that more than once:
+        in a row of parked cars, the next car along is often in the right place too.
+        """
         self.kf.correct(detection["bbox"])
+        if by_distance:
+            self._checks_left = CHECKS_AFTER_JUMP
+        else:
+            self._checks_left -= 1
         self.class_name = detection["class"]
         self.frames_since_seen = 0.0
+        self.sightings += 1
+
+    @property
+    def speed_confirmed(self) -> bool:
+        """Whether the estimated speed can be relied on. See correct()."""
+        return self._checks_left <= 0 and self.age >= MIN_SPEED_AGE
 
     @property
     def bbox(self) -> list:
@@ -204,6 +232,32 @@ class Track:
 # ---------------------------------------------------------------------------
 # Tracker: manages the set of active tracks across frames
 # ---------------------------------------------------------------------------
+
+
+def _first_move_distance(track: Track, detection: dict, dt: float) -> float | None:
+    """
+    How far `detection` is from a track seen once, in box sizes, or None if it
+    can't be the same object.
+
+    A new track has no speed yet, so its predicted box is simply where it was. An
+    object that moves more than about half its width per frame no longer overlaps
+    that box, and overlap alone would give it a new id every frame, forever. For
+    this one step, distance decides instead. Once a track has a speed its
+    prediction is good and overlap works again, so older tracks don't qualify:
+    a wide search there would only invite id swaps.
+    """
+    if track.sightings > 1 or track.frames_since_seen > 0:
+        return None
+    if detection["class"] != track.class_name:
+        return None
+    x, y, w, h = _to_cxcywh(track.bbox)
+    det_x, det_y, det_w, det_h = _to_cxcywh(detection["bbox"])
+    if min(w, h, det_w, det_h) <= 0:
+        return None
+    if max(w / det_w, det_w / w, h / det_h, det_h / h) > MAX_SIZE_CHANGE:
+        return None
+    distance = float(np.hypot((det_x - x) / w, (det_y - y) / h))
+    return distance if distance <= MAX_FIRST_MOVE * dt else None
 
 
 class IoUTracker:
@@ -229,7 +283,8 @@ class IoUTracker:
                       were last seen.
         2. Match    — score each (track, detection) pair by IoU of the predicted
                       box against the raw YOLO box. Greedily assign best matches
-                      first; each side used at most once.
+                      first; each side used at most once. Tracks seen only once
+                      can also match by distance, after every overlap match.
         3. Correct  — update matched tracks' Kalman filters with the measurement.
                       Unmatched tracks keep their predicted (coasting) state so
                       they can re-match if the object reappears.
@@ -250,6 +305,11 @@ class IoUTracker:
                 iou = compute_iou(track.bbox, det["bbox"])
                 if iou >= IOU_THRESHOLD:
                     candidates.append((iou, t_idx, d_idx))
+                    continue
+                distance = _first_move_distance(track, det, dt)
+                if distance is not None:
+                    # Not above 0, so any overlap match wins, then the nearest.
+                    candidates.append((-distance, t_idx, d_idx))
 
         candidates.sort(key=lambda x: x[0], reverse=True)
 
@@ -258,12 +318,12 @@ class IoUTracker:
         det_to_track_id: dict[int, int] = {}
         det_smoothed_bbox: dict[int, list] = {}
 
-        for iou, t_idx, d_idx in candidates:
+        for score, t_idx, d_idx in candidates:
             if t_idx in matched_track_indices or d_idx in matched_det_indices:
                 continue
             track = existing_tracks[t_idx]
             # --- 3. Correct ---
-            track.correct(detections[d_idx])
+            track.correct(detections[d_idx], by_distance=score <= 0)
             matched_track_indices.add(t_idx)
             matched_det_indices.add(d_idx)
             det_to_track_id[d_idx] = track.id
@@ -298,14 +358,17 @@ class IoUTracker:
         """Forget every track. Ids carry on from where they were, never reused."""
         self._tracks = []
 
-    def ages(self) -> dict[int, float]:
-        """Return {track_id: frames since the track was first seen}."""
-        return {track.id: track.age for track in self._tracks}
-
     def velocities(self) -> dict[int, tuple[float, float]]:
         """
-        Return {track_id: (vx, vy)} for every currently active track, read
-        directly from each track's Kalman filter (pixels per sampled frame).
+        Return {track_id: (vx, vy)} for the active tracks whose speed is known,
+        read directly from each track's Kalman filter (pixels per sampled frame).
         Call after update() so it reflects the latest state.
+
+        Tracks without a confirmed speed are left out. Reporting them as standing
+        still would make whatever drives behind one seem about to hit it.
         """
-        return {track.id: (track.vx, track.vy) for track in self._tracks}
+        return {
+            track.id: (track.vx, track.vy)
+            for track in self._tracks
+            if track.speed_confirmed
+        }

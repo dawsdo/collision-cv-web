@@ -142,8 +142,77 @@ def test_greedy_matching_never_assigns_one_track_twice():
 def test_low_overlap_starts_a_new_track():
     tracker = IoUTracker()
     tracker.update([det(0, 0, 100, 100)])
+    tracker.update([det(0, 0, 100, 100)])
     out = tracker.update([det(80, 0, 180, 100)])
     assert out[0]["id"] == 2
+
+
+@pytest.mark.parametrize("step", [60, 100, 140])
+def test_fast_objects_keep_their_id(step):
+    # 100 px wide, so from one frame to the next the boxes barely overlap or don't.
+    tracker = IoUTracker()
+    boxes = [det(step * i, 0, step * i + 100, 60) for i in range(8)]
+    assert {tracker.update([box])[0]["id"] for box in boxes} == {1}
+    assert tracker.velocities()[1][0] == pytest.approx(step, abs=2)
+
+
+def test_reach_shrinks_with_the_time_between_frames():
+    # 100 px in a third of a frame is 300 px a frame: too fast to be the same object.
+    tracker = IoUTracker()
+    tracker.update([det(0, 0, 100, 60)])
+    assert tracker.update([det(100, 0, 200, 60)], dt=1 / 3)[0]["id"] == 2
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        det(200, 0, 300, 60),  # too far
+        det(100, 0, 200, 60, cls="person"),  # another class
+        det(100, 0, 300, 60),  # twice as wide
+        det(0, 100, 100, 160),  # more than 1.5 heights below
+    ],
+)
+def test_a_different_object_nearby_does_not_take_over_a_new_track(other):
+    tracker = IoUTracker()
+    tracker.update([det(0, 0, 100, 60)])
+    assert tracker.update([other])[0]["id"] == 2
+
+
+def test_only_new_tracks_match_by_distance():
+    # A parked car leaves the picture as another one shows up a car length away.
+    tracker = IoUTracker()
+    for _ in range(3):
+        tracker.update([det(0, 0, 100, 60)])
+    assert tracker.update([det(120, 0, 220, 60)])[0]["id"] == 2
+
+
+def test_overlap_beats_distance():
+    tracker = IoUTracker()
+    tracker.update([det(0, 0, 100, 60)])
+    out = tracker.update([det(105, 0, 205, 60), det(30, 0, 130, 60)])
+    assert [d["id"] for d in out] == [2, 1]
+
+
+def test_speed_is_reported_once_it_is_confirmed():
+    tracker = IoUTracker()
+    tracker.update([det(0, 0, 100, 60)])
+    assert tracker.velocities() == {}  # seen once
+    tracker.update([det(100, 0, 200, 60)])
+    assert tracker.velocities() == {}  # matched by distance, a good guess
+    tracker.update([det(200, 0, 300, 60)])
+    assert tracker.velocities() == {}  # where expected, but that can be a coincidence
+    tracker.update([det(300, 0, 400, 60)])
+    assert tracker.velocities()[1][0] == pytest.approx(100, abs=2)
+
+
+def test_speed_from_sightings_close_together_is_not_reported():
+    # Two samples half a frame apart: 5 px of jitter would pass for 10 px a frame.
+    tracker = IoUTracker()
+    tracker.update([det(0, 0, 100, 60)])
+    tracker.update([det(5, 0, 105, 60)], 0.5)
+    assert tracker.velocities() == {}
+    tracker.update([det(0, 0, 100, 60)])
+    assert list(tracker.velocities()) == [1]
 
 
 def test_track_coasts_through_a_short_gap():
@@ -171,7 +240,7 @@ def test_track_is_retired_past_the_limit_and_its_id_is_not_reused():
     tracker.update([box_at(100, 100)])
     for _ in range(MAX_FRAMES_MISSING + 1):
         tracker.update([])
-    assert tracker.velocities() == {}
+    assert tracker._tracks == []
     assert tracker.update([box_at(100, 100)])[0]["id"] == 2
 
 
@@ -200,15 +269,15 @@ def test_missing_limit_counts_elapsed_frames_not_updates():
     tracker.update([box_at(100, 100)])
     for _ in range(MAX_FRAMES_MISSING + 5):
         tracker.update([], dt=0.5)
-    assert 1 in tracker.velocities()
+    assert [track.id for track in tracker._tracks] == [1]
     for _ in range(MAX_FRAMES_MISSING):
         tracker.update([], dt=0.5)
-    assert tracker.velocities() == {}
+    assert tracker._tracks == []
 
 
 def test_clear_forgets_tracks_but_not_used_ids():
     tracker = IoUTracker()
     tracker.update([box_at(100, 100)])
     tracker.clear()
-    assert tracker.velocities() == {}
+    assert tracker._tracks == []
     assert tracker.update([box_at(100, 100)])[0]["id"] == 2

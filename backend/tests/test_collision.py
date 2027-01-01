@@ -169,19 +169,25 @@ def test_sideways_speed_does_not_make_jitter_look_like_closing():
     assert risks((60, 6), (0, 0), obj(2, 130, 28, width=200)) == []
 
 
-def test_missing_velocity_is_treated_as_still():
+def test_an_object_with_unknown_speed_is_skipped():
     tracked = [obj(1, 0, 0), obj(2, 120, 0)]
-    result = compute_collision_risks(tracked, {1: (100, 0)}, 1.0, FRAME)
-    assert result[0]["closing_speed"] == 100.0
+    assert compute_collision_risks(tracked, {1: (100, 0)}, 1.0, FRAME) == []
+    assert (
+        len(compute_collision_risks(tracked, {1: (100, 0), 2: (0, 0)}, 1.0, FRAME)) == 1
+    )
 
 
-def run_pipeline(positions, dt):
+def run_pipeline(positions, dt, width=60):
     """Feed (cx_a, cx_b) centers through the tracker and the risk step."""
     tracker = IoUTracker()
     latest = []
     for cx_a, cx_b in positions:
         detections = [
-            {"class": "car", "confidence": 0.9, "bbox": obj(0, cx, 100, 60, 60)["bbox"]}
+            {
+                "class": "car",
+                "confidence": 0.9,
+                "bbox": obj(0, cx, 100, width, 60)["bbox"],
+            }
             for cx in (cx_a, cx_b)
         ]
         tracked = tracker.update(detections)
@@ -195,9 +201,49 @@ def test_pipeline_flags_two_cars_driving_at_each_other():
     assert result[0]["ttc"] == pytest.approx(100 / 40 / 3, abs=0.1)
 
 
+@pytest.mark.parametrize("speed", [60, 90, 130])
+def test_pipeline_flags_cars_too_fast_to_overlap_themselves(speed):
+    # 100 px wide cars that move 0.6 to 1.3 of their width between samples, with
+    # edges 9 steps apart at first: after 3 steps each, 1.5 frames from contact.
+    path = [(speed * i, 100 + 9 * speed - speed * i) for i in range(4)]
+    result = run_pipeline(path, 1 / 3, width=100)
+    assert result[0]["ttc"] == pytest.approx(0.5, abs=0.05)
+
+
 def test_pipeline_ignores_two_parked_cars():
     assert run_pipeline([(100, 180)] * 10, 1 / 3) == []
 
 
 def test_pipeline_ignores_cars_driving_side_by_side():
     assert run_pipeline([(100 + 20 * i, 200 + 20 * i) for i in range(10)], 1 / 3) == []
+
+
+def test_a_car_that_was_just_noticed_does_not_alarm_the_one_behind():
+    # Same lane, same speed, 200 px apart. The front car is only detected from the
+    # second frame, and must not pass for a standing one until its speed is known.
+    tracker = IoUTracker()
+    for i in range(5):
+        cars = [obj(0, 60 * i, 100, 100, 60)]
+        if i > 0:
+            cars.append(obj(0, 60 * i + 200, 100, 100, 60))
+        detections = [
+            {"class": "car", "confidence": 0.9, "bbox": c["bbox"]} for c in cars
+        ]
+        tracked = tracker.update(detections)
+        assert (
+            compute_collision_risks(tracked, tracker.velocities(), 1 / 3, FRAME) == []
+        )
+
+
+def test_parked_cars_that_are_detected_in_turns_get_no_warning():
+    # A different car of the row is found each time, as if one car were moving.
+    tracker = IoUTracker()
+    for x in (490, 360, 230):
+        detections = [
+            {"class": "car", "confidence": 0.9, "bbox": [left, 300, left + 100, 380]}
+            for left in (100, x)
+        ]
+        tracked = tracker.update(detections)
+        assert (
+            compute_collision_risks(tracked, tracker.velocities(), 1 / 3, FRAME) == []
+        )

@@ -19,12 +19,6 @@ TRACKER_FRAME_SECONDS = 1 / 3
 # little about new ones, so tracking starts over instead of guessing.
 MAX_TRACKING_GAP_SECONDS = 2.0
 
-# How long an object is tracked, in tracker frames, before it can cause a warning.
-# At live frame rates its first few boxes are so close together in time that a
-# pixel or two of jitter looks like fast motion. Video needs no such rule: its
-# second look at an object is already a whole frame later.
-MIN_WARNING_AGE = 1.0
-
 
 class LiveSession:
     """
@@ -79,13 +73,11 @@ class LiveSession:
         self._last_tracked = arrived_at
 
         tracked = self._tracker.update(detections, elapsed / TRACKER_FRAME_SECONDS)
-        ages = self._tracker.ages()
-        settled = [det for det in tracked if ages[det["id"]] >= MIN_WARNING_AGE]
         return {
             "detections": tracked,
             "proximity": compute_proximity_pairs(tracked),
             "collisions": compute_collision_risks(
-                settled,
+                tracked,
                 self._tracker.velocities(),
                 TRACKER_FRAME_SECONDS,
                 frame_size,
