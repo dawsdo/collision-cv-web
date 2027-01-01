@@ -75,7 +75,7 @@ def register_stream_handlers(socketio):
                 "detections",
                 {
                     "frame_id": frame_id,
-                    **session.analyze(detections, arrived_at),
+                    **session.analyze(detections, arrived_at, (width, height)),
                     "width": width,
                     "height": height,
                     "inference_time_ms": round(inference_time_ms, 2),

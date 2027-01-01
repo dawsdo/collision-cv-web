@@ -169,8 +169,8 @@ def test_image_result(client):
 def test_video_warns_about_two_cars_driving_at_each_other(
     client, temp_files, fps, sampled
 ):
-    # They start 400 px apart and close at 160 px a second, so meet at 2.5 s.
-    paths = [lambda t: 120 + 80 * t, lambda t: 520 - 80 * t]
+    # Edges start 400 px apart and close at 160 px a second, so they touch at 2.5 s.
+    paths = [lambda t: 90 + 80 * t, lambda t: 550 - 80 * t]
     content = video(temp_files, 2, paths, fps)
     data = post(client, content, "clip.mp4").json
     assert data["type"] == "video"

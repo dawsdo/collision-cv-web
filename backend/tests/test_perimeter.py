@@ -3,7 +3,7 @@ import pytest
 from ml.perimeter import (
     PROXIMITY_DISTANCE_PX,
     PROXIMITY_GAP_PX,
-    _box_gap,
+    box_gap,
     compute_proximity_pairs,
 )
 
@@ -23,8 +23,8 @@ def obj(track_id, x1, y1, x2, y2):
     ],
 )
 def test_box_gap(other, gap):
-    assert _box_gap([0, 0, 10, 10], other) == pytest.approx(gap)
-    assert _box_gap(other, [0, 0, 10, 10]) == pytest.approx(gap)
+    assert box_gap([0, 0, 10, 10], other) == pytest.approx(gap)
+    assert box_gap(other, [0, 0, 10, 10]) == pytest.approx(gap)
 
 
 def test_no_pairs_without_two_objects():

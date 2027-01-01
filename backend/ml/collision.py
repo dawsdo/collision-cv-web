@@ -1,110 +1,168 @@
+"""
+Time-to-contact (TTC): will two tracked boxes touch, and how soon?
+
+Proximity (perimeter.py) only answers "are these two close right now?". This adds
+motion. Both boxes are moved along at their Kalman-estimated velocities, and the
+answer is the moment their edges first meet. Comparing edges instead of centers
+matters twice: cars that pass in separate lanes get closer without ever meeting,
+and large objects touch long before their centers do.
+
+LIMITATIONS
+  - Image space, not metric. Distances are pixels, so two boxes can meet in the
+    picture while the objects are far apart in depth.
+  - Straight lines at constant speed. Real objects brake and turn, so this is a
+    short-horizon, first-order estimate, not a physics simulation.
+  - Contact at the edge of the picture isn't predicted, because the boxes there show
+    only part of an object. See _is_cut_off.
+  - Boxes that already overlap are skipped. In a flat picture, overlap can mean
+    contact, one object in front of the other, a rider on a bicycle, or the same
+    vehicle detected as two classes, and there is nothing left to predict.
+"""
+
 import math
 
-# Phase 3: time-to-contact (TTC) collision risk estimation.
-#
-# Proximity (perimeter.py) only answers "are these two objects close right now?".
-# This module adds motion: given each object's Kalman-estimated velocity, is the
-# gap between a close pair shrinking, and if so, how soon would they meet?
-#
-# LIMITATIONS (carried forward from perimeter.py, apply equally here):
-#   - Image-space, not metric: distances and velocities are in pixels / sampled
-#     frame, not real-world units. A closing speed of "10 px/frame" means
-#     nothing physical without camera calibration and depth — TTC here is a
-#     projection in image-space and sample-time, not true physical seconds.
-#   - Linear constant-velocity projection: TTC assumes each object keeps moving
-#     in a straight line at its current speed. Real objects accelerate and
-#     turn, so this is a short-horizon first-order estimate, not a physics
-#     simulation. Acceleration modeling, 3D depth, and camera calibration are
-#     explicitly out of scope here (future work), not implemented.
-# Closing pairs projected to meet sooner than this are flagged as risk.
+# Pairs projected to touch sooner than this are flagged as risk.
 TTC_RISK_SECONDS = 1.5
+
+# Slowest closing speed that counts, in pixels per tracker frame, on each axis where the
+# boxes are still apart. Box edges wobble by a few pixels, and across a small gap that
+# looks like imminent contact: without this floor, people standing side by side set off
+# warnings.
+MIN_CLOSING_SPEED = 15.0
+
+# How far off an estimated speed can be, in pixels per tracker frame. Over the frames
+# until contact that error adds up, so paths that only just meet may well miss. They
+# count only if they would still meet with the boxes shrunk by that much, up to a
+# share of the smaller box, so that a small object can still trigger a warning.
+SPEED_ERROR = 7.0
+MAX_SHRINK = 0.45
+
+# Boxes this close to the edge of the picture count as cut off by it, in pixels. A
+# smoothed box lags behind the detected one, so it can end just short of the edge.
+EDGE_MARGIN = 10
+
+# Boxes whose heights differ by more than this ratio are taken to be at different
+# distances from the camera: a near car and a far one can cross in the picture while
+# they are in separate lanes. Large buses and trucks are about twice as tall as the
+# rest, so next to a person they get more room: a child can be in front of a truck.
+MAX_HEIGHT_RATIO = 3.0
+MAX_TRUCK_TO_PERSON_RATIO = 4.0
+TALL_CLASSES = {"bus", "truck"}
+
+
+def _is_cut_off(box: list, axis: int, frame_size: tuple[int, int]) -> bool:
+    """
+    True if the picture's edge cuts through `box` along `axis` (0 is x, 1 is y).
+
+    Only the visible part of an object has a box. As a car drives out of the picture
+    that part shrinks, so its center moves at half the car's speed, and whatever
+    follows it at a steady distance seems to be catching up.
+    """
+    return box[axis] <= EDGE_MARGIN or box[axis + 2] >= frame_size[axis] - EDGE_MARGIN
+
+
+def _is_different_distance(a: dict, b: dict) -> bool:
+    """True if one object looks so much bigger that they can't be near each other."""
+
+    def ratio(x: float, y: float) -> float:
+        return max(x, y) / max(min(x, y), 1)
+
+    height_a, height_b = (obj["bbox"][3] - obj["bbox"][1] for obj in (a, b))
+    scale_a, scale_b = (2 if obj["class"] in TALL_CLASSES else 1 for obj in (a, b))
+    seen = ratio(height_a, height_b)
+    if scale_a != scale_b and "person" in (a["class"], b["class"]):
+        return seen > MAX_TRUCK_TO_PERSON_RATIO
+    # A far truck can look as tall as a near car, so compare at their real sizes too.
+    # "Truck" also covers pickups, which are car-sized, so neither ratio is enough.
+    return max(seen, ratio(height_a / scale_a, height_b / scale_b)) > MAX_HEIGHT_RATIO
+
+
+def _first_contact(
+    a: list, b: list, rel_v: tuple[float, float], shrink: float = 0.0
+) -> tuple[float, int] | None:
+    """
+    When and how box `b`, moving at `rel_v` relative to box `a`, first touches it.
+
+    Two boxes overlap when they overlap on x and on y at the same moment. Each axis
+    gives the window of time in which that axis overlaps, so contact starts when the
+    later window opens, unless the other has closed by then (a "swept AABB" test).
+    Returns the frames until then and the axis on which they meet (0 is x, 1 is y),
+    or None if they never touch, overlap already, or close too slowly to be sure.
+
+    `shrink` asks for a deeper contact: the boxes must overlap by that many pixels.
+    """
+    start, end, meeting_axis = -math.inf, math.inf, 0
+    for axis in (0, 1):
+        a_lo, a_hi, b_lo, b_hi = a[axis], a[axis + 2], b[axis], b[axis + 2]
+        margin = min(shrink, MAX_SHRINK * min(a_hi - a_lo, b_hi - b_lo))
+        # This axis overlaps while b has shifted by more than `lo` and less than `hi`.
+        lo, hi = a_lo - b_hi + margin, a_hi - b_lo - margin
+        speed = rel_v[axis]
+        if abs(speed) < MIN_CLOSING_SPEED and not lo < 0 < hi:
+            return None  # apart on this axis, and not clearly getting closer
+        if speed == 0:
+            continue
+        opens, closes = sorted((lo / speed, hi / speed))
+        if opens > start:
+            start, meeting_axis = opens, axis
+        end = min(end, closes)
+    return (start, meeting_axis) if 0 < start < end else None
 
 
 def compute_collision_risks(
     tracked: list[dict],
     velocities: dict[int, tuple[float, float]],
-    proximity_pairs: list[dict],
     dt: float,
+    frame_size: tuple[int, int],
 ) -> list[dict]:
     """
-    For each proximity pair (already known to be close), determine whether the
-    two objects are closing and, if so, estimate time-to-contact.
+    Return the pairs of tracked objects that are on course to touch soon.
 
     Inputs:
-      tracked          — list of dicts with 'id' and 'bbox' ([x1,y1,x2,y2]), same
-                          shape produced by IoUTracker.update().
-      velocities       — {track_id: (vx, vy)} from IoUTracker.velocities(), in
-                          pixels per sampled frame.
-      proximity_pairs  — output of compute_proximity_pairs(); only pairs already
-                          flagged close are considered (far pairs can't be a
-                          collision risk regardless of how fast they're moving).
-      dt               — seconds represented by one sampled frame (real video
-                          time between processed frames), used only to express
-                          TTC in seconds instead of raw sample-steps.
+      tracked     — dicts with 'id', 'class' and 'bbox' ([x1, y1, x2, y2]), as
+                    returned by IoUTracker.update(). Every pair is checked, however
+                    far apart: a fast object needs its warning while still distant.
+      velocities  — {track_id: (vx, vy)} from IoUTracker.velocities(), in pixels
+                    per tracker frame.
+      dt          — seconds in one tracker frame, to express TTC in seconds.
+      frame_size  — (width, height) of the picture, to recognize boxes it cuts off.
 
-    Returns: one dict per pair that is BOTH closing and within TTC_RISK_SECONDS:
-      id_a, id_b      — track ids (matches the corresponding proximity pair)
-      closing_speed   — pixels/sampled-frame the gap is shrinking by (> 0)
-      ttc             — projected seconds until contact at current motion
+    Returns one dict per pair:
+      id_a, id_b      — track ids
+      closing_speed   — pixels per frame at which the sides that will meet get closer
+      ttc             — projected seconds until the boxes touch
       risk            — always True for entries in this list
-
-    Pairs that are separating or moving in parallel (closing_speed <= 0) are
-    dropped entirely, as are closing pairs whose TTC is still comfortably far
-    out — only genuine near-term risks are returned.
     """
-    by_id = {t["id"]: t for t in tracked}
     risks = []
+    for i, a in enumerate(tracked):
+        for b in tracked[i + 1 :]:
+            vxa, vya = velocities.get(a["id"], (0.0, 0.0))
+            vxb, vyb = velocities.get(b["id"], (0.0, 0.0))
+            rel_v = (vxb - vxa, vyb - vya)
 
-    for pair in proximity_pairs:
-        a = by_id.get(pair["id_a"])
-        b = by_id.get(pair["id_b"])
-        if a is None or b is None:
-            continue
+            box_a, box_b = a["bbox"], b["bbox"]
 
-        x1a, y1a, x2a, y2a = a["bbox"]
-        x1b, y1b, x2b, y2b = b["bbox"]
-        dx = (x1b + x2b) / 2.0 - (x1a + x2a) / 2.0
-        dy = (y1b + y2b) / 2.0 - (y1a + y2a) / 2.0
-        distance = math.sqrt(dx * dx + dy * dy)
+            contact = _first_contact(box_a, box_b, rel_v)
+            if contact is None:
+                continue
+            frames, axis = contact
+            if frames * dt >= TTC_RISK_SECONDS:
+                continue
+            if any(_is_cut_off(box, axis, frame_size) for box in (box_a, box_b)):
+                continue
+            if _is_different_distance(a, b):
+                continue
+            # The same test again, asking for the deeper contact.
+            if _first_contact(box_a, box_b, rel_v, SPEED_ERROR * frames) is None:
+                continue
 
-        if distance < 1e-6:
-            # Centers already coincide — treat as immediate contact.
             risks.append(
                 {
-                    "id_a": pair["id_a"],
-                    "id_b": pair["id_b"],
-                    "closing_speed": 0.0,
-                    "ttc": 0.0,
+                    "id_a": a["id"],
+                    "id_b": b["id"],
+                    "closing_speed": round(abs(rel_v[axis]), 3),
+                    "ttc": round(frames * dt, 2),
                     "risk": True,
                 }
             )
-            continue
-
-        vxa, vya = velocities.get(pair["id_a"], (0.0, 0.0))
-        vxb, vyb = velocities.get(pair["id_b"], (0.0, 0.0))
-        rel_vx = vxb - vxa
-        rel_vy = vyb - vya
-
-        # Closing speed = -(rate of change of distance) = the relative velocity
-        # projected onto the line connecting the two centers. Positive means
-        # the gap is shrinking; negative or zero means separating or the
-        # relative motion is perpendicular to that line (e.g. parallel paths).
-        closing_speed = -(dx * rel_vx + dy * rel_vy) / distance
-        if closing_speed <= 0:
-            continue
-
-        ttc_frames = distance / closing_speed
-        ttc_seconds = ttc_frames * dt
-
-        if ttc_seconds < TTC_RISK_SECONDS:
-            risks.append(
-                {
-                    "id_a": pair["id_a"],
-                    "id_b": pair["id_b"],
-                    "closing_speed": round(closing_speed, 3),
-                    "ttc": round(ttc_seconds, 2),
-                    "risk": True,
-                }
-            )
-
     return risks

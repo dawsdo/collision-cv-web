@@ -17,7 +17,7 @@ def _center(bbox: list) -> tuple[float, float]:
     return (x1 + x2) / 2.0, (y1 + y2) / 2.0
 
 
-def _box_gap(bbox_a: list, bbox_b: list) -> float:
+def box_gap(bbox_a: list, bbox_b: list) -> float:
     """
     Euclidean distance between the nearest edges of two axis-aligned boxes.
     Returns 0 when the boxes touch or overlap (i.e. gap ≤ 0 is clamped to 0).
@@ -66,7 +66,7 @@ def compute_proximity_pairs(tracked: list[dict]) -> list[dict]:
             cx_b, cy_b = _center(b["bbox"])
             center_dist = math.sqrt((cx_a - cx_b) ** 2 + (cy_a - cy_b) ** 2)
 
-            gap = _box_gap(a["bbox"], b["bbox"])
+            gap = box_gap(a["bbox"], b["bbox"])
 
             # Flag when either measure crosses its threshold; both capture
             # different situations (large trucks have wide-spaced centers

@@ -1,4 +1,5 @@
 import itertools
+import math
 import random
 
 import pytest
@@ -53,6 +54,8 @@ def test_faster_clients_are_held_to_fifteen_frames_a_second():
 
 # --- tracking and warnings -------------------------------------------------
 
+FRAME = (1920, 1080)
+
 
 def car(cx, cy=130, size=60):
     half = size / 2
@@ -71,7 +74,7 @@ def drive(session, gaps, *paths):
     now, result = 0.0, None
     for gap in gaps:
         now += gap
-        result = session.analyze([car(path(now)) for path in paths], 500.0 + now)
+        result = session.analyze([car(path(now)) for path in paths], 500.0 + now, FRAME)
     return result, now
 
 
@@ -85,11 +88,11 @@ FRAME_GAPS = {
 
 @pytest.mark.parametrize("gaps", FRAME_GAPS.values(), ids=FRAME_GAPS.keys())
 def test_time_to_contact_is_in_real_seconds_at_any_frame_rate(gaps):
-    # Two cars, each moving at 60 px a second, that meet at 2.5 seconds.
+    # Two 60 px cars, each moving at 60 px a second, that touch at 2.25 seconds.
     result, now = drive(
-        LiveSession(), gaps, lambda t: 100 + 60 * t, lambda t: 400 - 60 * t
+        LiveSession(), gaps, lambda t: 100 + 60 * t, lambda t: 430 - 60 * t
     )
-    assert result["collisions"][0]["ttc"] == pytest.approx(2.5 - now, abs=0.15)
+    assert result["collisions"][0]["ttc"] == pytest.approx(2.25 - now, abs=0.15)
 
 
 @pytest.mark.parametrize("gaps", FRAME_GAPS.values(), ids=FRAME_GAPS.keys())
@@ -108,6 +111,65 @@ def test_close_cars_that_are_not_closing_get_no_warning(gaps, paths):
     assert result["collisions"] == []
 
 
+def all_warnings(objects, sigma=0.0, frames=60, seed=7):
+    """
+    Every warning in a 10 fps session. Each object is (x, y, vx, width, height), in
+    pixels and pixels a second. `sigma` is how much each box edge wobbles.
+    """
+    rng, session, found = random.Random(seed), LiveSession(), []
+    for i in range(frames):
+        now, detections = i * 0.1, []
+        for x, y, vx, w, h in objects:
+            cx = x + vx * now
+            box = [cx - w / 2, y - h / 2, cx + w / 2, y + h / 2]
+            box = [round(edge + rng.gauss(0, sigma)) for edge in box]
+            detections.append({"class": "car", "confidence": 0.9, "bbox": box})
+        for risk in session.analyze(detections, now, FRAME)["collisions"]:
+            found.append((now, risk["ttc"]))
+    return found
+
+
+@pytest.mark.parametrize("sigma", [0, 2])
+@pytest.mark.parametrize("lane_gap", [20, 40, 80])
+def test_cars_passing_in_separate_lanes_get_no_warning(lane_gap, sigma):
+    cars = [(100, 200, 120, 90, 45), (900, 245 + lane_gap, -120, 90, 45)]
+    assert all_warnings(cars, sigma) == []
+
+
+@pytest.mark.parametrize("width", [60, 150, 300])
+def test_large_objects_get_their_warning_before_they_touch(width):
+    # Edges start 480 px apart and close at 120 px a second: contact at 4 s.
+    cars = [(500, 200, 60, width, 60), (980 + width, 200, -60, width, 60)]
+    first_at, ttc = all_warnings(cars)[0]
+    assert 4 - first_at > 1.3
+    assert ttc == pytest.approx(4 - first_at, abs=0.1)
+
+
+@pytest.mark.parametrize("gap", [20, 40, 80])
+@pytest.mark.parametrize("speed", [150, 300, 450, -300])
+def test_cars_that_drive_out_of_the_picture_get_no_warning(speed, gap):
+    # One lane, one speed. Only the visible part of the leading car has a box.
+    session, seen_cut_off = LiveSession(), False
+    for i in range(60):
+        detections = []
+        for lead in (0, 150 + gap):
+            cx = 1100 + speed * i * 0.1 - math.copysign(lead, speed)
+            left, right = max(0, cx - 75), min(FRAME[0], cx + 75)
+            if right - left > 60:
+                seen_cut_off |= right - left < 150
+                box = [round(left), 260, round(right), 340]
+                detections.append({"class": "car", "confidence": 0.9, "bbox": box})
+        assert session.analyze(detections, i * 0.1, FRAME)["collisions"] == []
+    assert seen_cut_off
+
+
+def test_still_objects_a_few_pixels_apart_get_no_warning():
+    # Contact would be close if either really moved, so only jitter can trip this.
+    people = [(300 + 55 * i, 300, 0, 45, 130) for i in range(3)]
+    for seed in range(5):
+        assert all_warnings(people, sigma=4, frames=300, seed=seed) == []
+
+
 def test_box_jitter_on_new_objects_gets_no_warning():
     # Two people stand still while each box edge wobbles by a few pixels, as it
     # does in a dim webcam picture. Checked on every frame of many short sessions.
@@ -119,24 +181,24 @@ def test_box_jitter_on_new_objects_gets_no_warning():
             boxes = [car(cx) for cx in (100, 200)]
             for box in boxes:
                 box["bbox"] = [round(edge + rng.gauss(0, 3)) for edge in box["bbox"]]
-            warned += bool(session.analyze(boxes, i * 0.1)["collisions"])
+            warned += bool(session.analyze(boxes, i * 0.1, FRAME)["collisions"])
     assert warned <= 2
 
 
 def test_ids_hold_across_uneven_frames():
     session, seen = LiveSession(), set()
     for now in itertools.accumulate(FRAME_GAPS["uneven"] * 3):
-        result = session.analyze([car(100 + 90 * now)], now)
+        result = session.analyze([car(100 + 90 * now)], now, FRAME)
         seen.add(result["detections"][0]["id"])
     assert seen == {1}
 
 
 def test_a_long_pause_starts_tracking_over():
     session = LiveSession()
-    session.analyze([car(100)], 10.0)
-    session.analyze([car(100)], 10.0 + MAX_TRACKING_GAP_SECONDS)
+    session.analyze([car(100)], 10.0, FRAME)
+    session.analyze([car(100)], 10.0 + MAX_TRACKING_GAP_SECONDS, FRAME)
     resumed = 10.1 + 2 * MAX_TRACKING_GAP_SECONDS
-    assert session.analyze([car(100)], resumed)["detections"][0]["id"] == 2
+    assert session.analyze([car(100)], resumed, FRAME)["detections"][0]["id"] == 2
 
 
 # --- session bookkeeping ---------------------------------------------------

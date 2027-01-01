@@ -103,7 +103,7 @@ def upload():
                 tracked = tracker.update(detections)
                 proximity = compute_proximity_pairs(tracked)
                 collisions = compute_collision_risks(
-                    tracked, tracker.velocities(), proximity, dt
+                    tracked, tracker.velocities(), dt, (width, height)
                 )
                 frames.append(
                     {

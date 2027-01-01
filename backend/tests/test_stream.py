@@ -112,26 +112,26 @@ def cars_at(*centers):
 def test_cars_driving_at_each_other_get_a_warning(connect, detector, clock):
     client = connect()
     # 60 px a second each way, seen every 0.2 s.
-    detector.results = [cars_at(100 + 12 * i, 300 - 12 * i) for i in range(6)]
+    detector.results = [cars_at(100 + 12 * i, 380 - 12 * i) for i in range(6)]
     for frame_id in range(6):
-        event, data = send(client, frame_id)
+        event, data = send(client, frame_id, jpeg(640, 480))
         clock.now += 0.2
     assert event == "detections"
     assert [d["id"] for d in data["detections"]] == [1, 2]
     assert [(p["id_a"], p["id_b"]) for p in data["proximity"]] == [(1, 2)]
-    # 80 px apart now, closing at 120 px a second.
-    assert data["collisions"][0]["ttc"] == pytest.approx(80 / 120, abs=0.1)
+    # Edges 100 px apart now, closing at 120 px a second.
+    assert data["collisions"][0]["ttc"] == pytest.approx(100 / 120, abs=0.1)
 
 
 def test_timing_uses_arrival_not_when_detection_finished(connect, detector, clock):
     client = connect()
-    detector.results = [cars_at(100 + 12 * i, 300 - 12 * i) for i in range(6)]
+    detector.results = [cars_at(100 + 12 * i, 380 - 12 * i) for i in range(6)]
     for frame_id in range(6):
         # Detection gets slower and slower, but the frames still come 0.2 s apart.
         sent_at, detector.takes = clock.now, 0.03 * frame_id
-        _, data = send(client, frame_id)
+        _, data = send(client, frame_id, jpeg(640, 480))
         clock.now = sent_at + 0.2
-    assert data["collisions"][0]["ttc"] == pytest.approx(80 / 120, abs=0.06)
+    assert data["collisions"][0]["ttc"] == pytest.approx(100 / 120, abs=0.06)
 
 
 def test_clients_are_tracked_separately(connect, detector):

@@ -61,12 +61,15 @@ class LiveSession:
     def release(self) -> None:
         self._busy.release()
 
-    def analyze(self, detections: list[dict], arrived_at: float) -> dict:
+    def analyze(
+        self, detections: list[dict], arrived_at: float, frame_size: tuple[int, int]
+    ) -> dict:
         """
         Track one frame's detections and look for close or closing pairs.
 
-        Call between claim() and release(), with the same arrival time. Returns
-        the same three fields that uploaded video has for each sampled frame.
+        Call between claim() and release(), with the same arrival time and the
+        frame's (width, height). Returns the same three fields that uploaded video
+        has for each sampled frame.
         """
         elapsed = TRACKER_FRAME_SECONDS
         if self._last_tracked is not None:
@@ -76,20 +79,17 @@ class LiveSession:
         self._last_tracked = arrived_at
 
         tracked = self._tracker.update(detections, elapsed / TRACKER_FRAME_SECONDS)
-        proximity = compute_proximity_pairs(tracked)
         ages = self._tracker.ages()
-        settled = [
-            pair
-            for pair in proximity
-            if min(ages[pair["id_a"]], ages[pair["id_b"]]) >= MIN_WARNING_AGE
-        ]
-        collisions = compute_collision_risks(
-            tracked, self._tracker.velocities(), settled, TRACKER_FRAME_SECONDS
-        )
+        settled = [det for det in tracked if ages[det["id"]] >= MIN_WARNING_AGE]
         return {
             "detections": tracked,
-            "proximity": proximity,
-            "collisions": collisions,
+            "proximity": compute_proximity_pairs(tracked),
+            "collisions": compute_collision_risks(
+                settled,
+                self._tracker.velocities(),
+                TRACKER_FRAME_SECONDS,
+                frame_size,
+            ),
         }
 
 
