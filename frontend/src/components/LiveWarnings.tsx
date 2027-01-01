@@ -2,10 +2,12 @@ import type { CollisionWarning } from '../lib/warnings'
 
 interface Props {
   warnings: CollisionWarning[]
+  /** False until the first result, and while the connection is down. */
+  detecting: boolean
 }
 
 /** One line under the live video with the most urgent warning. */
-export default function LiveWarnings({ warnings }: Props) {
+export default function LiveWarnings({ warnings, detecting }: Props) {
   const [soonest, ...others] = warnings
   // Screen readers get the pairs without the countdown, in an order that doesn't
   // change with it. Not atomic: only a newly added pair is read out, not all of them.
@@ -21,8 +23,11 @@ export default function LiveWarnings({ warnings }: Props) {
             <span className="live-warnings__time">{soonest.ttc.toFixed(1)}s</span>
             {others.length > 0 && <span>+{others.length} more</span>}
           </>
-        ) : (
+        ) : detecting ? (
           'No warnings'
+        ) : (
+          // Not "No warnings": that would claim someone is looking.
+          'Waiting for detection…'
         )}
       </p>
       <div className="visually-hidden" role="alert" aria-atomic="false">

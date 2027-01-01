@@ -20,10 +20,24 @@ interface LiveStreamCallbacks {
   onConnect: () => void
   onDisconnect: () => void
   onDetections: (frame: LiveFrame, latencyMs: number) => void
-  /** The server turned the frame away without processing it. */
-  onThrottled: () => void
+  /** A frame gave no result: the server turned it away or couldn't process it. */
+  onFrameLost: () => void
+  /** The last result is too old to describe the current video. */
+  onStale: () => void
+  /** The stream can't go on. Anything it can recover from isn't reported here. */
   onError: (error: string) => void
 }
+
+/** One bad frame is normal. This many in a row means something is really wrong. */
+export const MAX_FAILURES_IN_A_ROW = 5
+
+/** How long a lost connection may take to come back. Socket.IO keeps retrying. */
+export const RECONNECT_MS = 10_000
+
+/** How long a result stays current. A server that hangs sends no error to act on. */
+export const RESULT_LIFETIME_MS = 2_000
+
+const UNREACHABLE = "Can't reach the backend. Check that it's running, then try again."
 
 /** "busy" and "offline" mean the frame was dropped, not queued. */
 export type SendResult = 'sent' | 'busy' | 'offline'
@@ -37,6 +51,11 @@ export class LiveStreamController {
   // When the frame that is waiting for a reply was sent, or null if none is.
   // Everything that ends the wait has to clear this, or no frame is sent again.
   private inFlightSince: number | null = null
+  private failuresInARow = 0
+  // Runs while a lost connection may still come back, and is null otherwise.
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // Runs from each result until it is too old to show.
+  private staleTimer: ReturnType<typeof setTimeout> | undefined
   private readonly serverUrl: string
   private readonly callbacks: LiveStreamCallbacks
 
@@ -50,27 +69,40 @@ export class LiveStreamController {
       forceNew: true,
       transports: ['polling', 'websocket'],
     })
-    this.socket.on('connect', () => this.callbacks.onConnect())
+    this.socket.on('connect', () => {
+      this.stopReconnectTimer()
+      this.failuresInARow = 0
+      this.callbacks.onConnect()
+    })
     this.socket.on('disconnect', () => {
       this.inFlightSince = null
+      clearTimeout(this.staleTimer)
+      this.reconnectTimer = setTimeout(() => this.callbacks.onError(UNREACHABLE), RECONNECT_MS)
       this.callbacks.onDisconnect()
     })
-    this.socket.on('connect_error', () =>
-      this.callbacks.onError("Can't reach the backend. Check that it's running, then try again."),
-    )
+    this.socket.on('connect_error', () => {
+      // Without the timer there was no connection to lose: the backend isn't running.
+      if (this.reconnectTimer === null) this.callbacks.onError(UNREACHABLE)
+    })
     this.socket.on('detections', payload => {
       const latencyMs = this.inFlightSince === null ? 0 : performance.now() - this.inFlightSince
       this.inFlightSince = null
-      if (isLiveFrame(payload)) this.callbacks.onDetections(payload, latencyMs)
-      else this.callbacks.onError('Unexpected reply from the server')
+      if (!isLiveFrame(payload)) {
+        this.frameFailed('Unexpected reply from the server')
+        return
+      }
+      this.failuresInARow = 0
+      clearTimeout(this.staleTimer)
+      this.staleTimer = setTimeout(() => this.callbacks.onStale(), RESULT_LIFETIME_MS)
+      this.callbacks.onDetections(payload, latencyMs)
     })
     this.socket.on('frame_throttled', () => {
       this.inFlightSince = null
-      this.callbacks.onThrottled()
+      this.callbacks.onFrameLost()
     })
     this.socket.on('detection_error', payload => {
       this.inFlightSince = null
-      this.callbacks.onError(`Detection failed: ${errorText(payload) ?? 'unknown error'}`)
+      this.frameFailed(`Detection failed: ${errorText(payload) ?? 'unknown error'}`)
     })
   }
 
@@ -78,6 +110,19 @@ export class LiveStreamController {
     this.socket?.disconnect()
     this.socket = null
     this.inFlightSince = null
+    // After disconnecting, because that starts the timer.
+    this.stopReconnectTimer()
+  }
+
+  private frameFailed(message: string): void {
+    this.failuresInARow++
+    if (this.failuresInARow >= MAX_FAILURES_IN_A_ROW) this.callbacks.onError(message)
+    else this.callbacks.onFrameLost()
+  }
+
+  private stopReconnectTimer(): void {
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
   }
 
   sendFrame(jpegBlob: Blob, frameId: number): SendResult {

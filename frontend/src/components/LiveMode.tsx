@@ -37,6 +37,12 @@ export default function LiveMode() {
     if (controllerRef.current?.sendFrame(blob, frameId) === 'busy') droppedCountRef.current++
   }, [])
 
+  // Old boxes and warnings would look current over the moving video.
+  const clearScene = useCallback(() => {
+    setLatestFrame(null)
+    setWarnings([])
+  }, [])
+
   const stopEverything = useCallback(() => {
     setCapturing(false)
     controllerRef.current?.disconnect()
@@ -48,12 +54,11 @@ export default function LiveMode() {
     detectionCountRef.current = 0
     droppedCountRef.current = 0
     setConnected(false)
-    setLatestFrame(null)
-    setWarnings([])
+    clearScene()
     setDetectionFPS(0)
     setLatencyMs(null)
     setDroppedFrames(0)
-  }, [])
+  }, [clearScene])
 
   const failWith = useCallback((message: string) => {
     stopEverything()
@@ -84,11 +89,10 @@ export default function LiveMode() {
       onConnect: () => setConnected(true),
       onDisconnect: () => {
         setConnected(false)
-        // Old boxes and warnings would look current over the moving video.
-        setLatestFrame(null)
-        setWarnings([])
+        clearScene()
       },
-      onThrottled: () => {
+      onStale: clearScene,
+      onFrameLost: () => {
         droppedCountRef.current++
       },
       onDetections: (data, latency) => {
@@ -205,7 +209,7 @@ export default function LiveMode() {
           <SceneOverlay width={latestFrame.width} height={latestFrame.height} frame={latestFrame} />
         )}
       </div>
-      <LiveWarnings warnings={warnings} />
+      <LiveWarnings warnings={warnings} detecting={latestFrame !== null} />
       <OverlayKey />
     </div>
   )

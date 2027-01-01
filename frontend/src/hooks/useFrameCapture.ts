@@ -1,11 +1,12 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
+import { openCamera } from '../lib/camera'
 
 interface UseFrameCaptureOptions {
   enabled: boolean
   fps: number
   jpegQuality: number
   onFrame: (blob: Blob, frameId: number) => void
-  /** Called with a message to show when the camera can't be started. */
+  /** Called with a message to show when the camera can't be started, or stops. */
   onError: (message: string) => void
 }
 
@@ -69,9 +70,16 @@ export function useFrameCapture({
     // cancelled flag guards against getUserMedia resolving after unmount/disable
     let cancelled = false
 
+    const onCameraLost = () => {
+      if (cancelled) return
+      cancelled = true // so that a play() still pending below reports nothing else
+      stopCapture()
+      onErrorRef.current('The camera stopped. Check that it is connected, then try again.')
+    }
+
     async function start() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true })
+        const stream = await openCamera(onCameraLost)
         if (cancelled) {
           stream.getTracks().forEach(t => t.stop())
           return
