@@ -13,13 +13,14 @@ Read alongside: `ARCHITECTURE.md` (pipeline design + thresholds) and `SECURITY.m
 # Backend (venv lives IN the repo at backend/venv — excluded from all tooling)
 backend\venv\Scripts\activate          # Windows
 python backend/app.py                  # serves :5000 (HTTP + Socket.IO)
-cd backend && python -m pytest tests/ # unit tests (pure math, no model needed)
+cd backend && python -m pytest         # needs requirements-dev.txt; no model weights needed
 
 # Frontend
 npm --prefix frontend run dev          # Vite on :5173
 npm --prefix frontend run build        # tsc -b && vite build
 npm --prefix frontend run lint
 npm --prefix frontend run typecheck
+npm --prefix frontend test             # Vitest, runs once
 
 pre-commit run --all-files             # gitleaks, hygiene, ruff, frontend tsc+eslint
 ```
@@ -35,15 +36,22 @@ Backend:
   inference call inside `YOLODetector.detect()` (or take the lock).
 - `backend/ml/tracker.py` — hand-rolled SORT-style tracker (IoU matching + 6-state
   constant-velocity Kalman). Pure Python/numpy, no model dependency — unit-testable.
+  `update(detections, dt)` takes elapsed time in frames: 1 for video, measured for live.
+- `backend/ml/live.py` — state for one live connection: frame limits plus its own
+  tracker. Converts real elapsed time to the tracker's 1/3-second frames, so live and
+  video share the same tuning. Keep the two in step if either changes.
 - `backend/ml/perimeter.py` / `collision.py` — proximity pairs (O(n²) centers+gaps)
   and TTC risk. Pure functions; thresholds documented in ARCHITECTURE.md.
 - `backend/routes/upload.py` — image/video upload → full pipeline (detect → track →
   proximity → collision). Random tempfile names (no path traversal), cleanup in
-  `finally`, extension allowlist.
-- `backend/routes/stream.py` — Socket.IO `frame` handler → detect only (no tracking on
-  the live path, by design). **Per-sid throttle at 15 frames/sec**; throttled frames
-  get a `frame_throttled` reply — never drop silently, the client tracks its in-flight
-  frame and would jam forever without a response.
+  `finally`, extension allowlist plus a check of the file's first bytes
+  (`routes/filetype.py`).
+- `backend/routes/stream.py` — Socket.IO `frame` handler → same pipeline as video, with
+  one `LiveSession` per connection (made on connect, dropped on disconnect). **One frame
+  at a time and at most 15 a second per sid**; frames turned away get a
+  `frame_throttled` reply — never drop silently, the client tracks its in-flight frame
+  and would jam forever without a response.
+- Clients only ever see generic error strings. Log the details instead.
 
 Frontend:
 - `frontend/src/config.ts` — **the only place the backend origin lives**
@@ -51,31 +59,30 @@ Frontend:
 - `frontend/src/hooks/useFrameCapture.ts` — getUserMedia → canvas → JPEG blobs at a
   fixed FPS. Reports camera failures via the `onError` callback (event context), not
   by syncing state in effects. Cleanup is thorough — keep it that way.
-- `frontend/src/lib/liveStream.ts` — Socket.IO controller. Client-side backpressure
-  lives in `LiveMode.tsx`: skip-if-busy, one frame in flight, drops counted.
-- `frontend/src/components/` — Upload/Live modes plus SVG overlay layers
-  (BoundingBox / Proximity / CollisionRisk).
+- `frontend/src/lib/liveStream.ts` — Socket.IO controller, including the client-side
+  backpressure: skip-if-busy, one frame in flight. `LiveMode.tsx` counts the drops.
+- `frontend/src/lib/parse.ts` — runtime checks for everything the backend sends. Update
+  it together with `src/types/detections.ts` when a payload changes.
+- `frontend/src/components/SceneOverlay.tsx` — the one overlay for images, video and
+  live, made of three SVG layers (BoundingBox / Proximity / CollisionRisk).
+- `frontend/src/lib/warnings.ts` — turns live risks into the warning line, and holds
+  each one briefly so it can be read.
 
 ## Conventions
 
-- TypeScript on the frontend; ruff (check + format) on the backend — both enforced by
-  pre-commit.
+- TypeScript (strict) on the frontend; ruff (check + format) on the backend — both
+  enforced by pre-commit and by GitHub Actions (`.github/workflows/ci.yml`).
 - Python deps exact-pinned in `backend/requirements.txt`.
 - Never commit model weights (`*.pt`) or test media — gitignored and blocked by the
   large-file hook.
 - The dev server runs via `allow_unsafe_werkzeug=True` deliberately (local-only,
   binds 127.0.0.1). Replace with a real WSGI/ASGI server before any deployment.
 
-## Backlog (reviewed 2026-07, P0 items done)
+## Backlog
 
 | Pri | Item |
 |-----|------|
-| P1 | Expand pytest suite: Kalman tracker on synthetic trajectories, greedy IoU matching assignment, TTC math (closing vs diverging, zero-distance edge) — the seed tests in `tests/test_detector.py` cover IoU only |
-| P1 | Enable `"strict": true` in `frontend/tsconfig.app.json` + `tsconfig.node.json`; fix fallout |
-| P1 | Type the socket boundary: interface + runtime guard for the `detections` payload (`liveStream.ts`), replace the `as Promise<UploadResponse>` cast |
-| P1 | Magic-byte validation on uploads (JPEG/PNG/MP4 signatures) in addition to the extension allowlist |
-| P2 | Dedupe overlay geometry (`byId` map + `boxCenter`) shared by the three SVG layer components |
-| P2 | `BackendStatus` re-poll every ~15s (currently one-shot on mount) |
-| P2 | Return generic error strings to clients (exception class names currently leak) |
+| P1 | Update dependencies that have open advisories (`npm audit`), Vite and `ws` first. `ws` is held at 8.21.0 by an override in `package.json` |
+| P2 | Scale the proximity thresholds with frame size; they are fixed pixel counts now |
 | P2 | Drop unused `python-dotenv` from requirements, or start using it |
-| P2 | Replace the Vite-template `frontend/README.md` with a real one |
+| P2 | Remove the unused `src/assets/hero.png` and `public/icons.svg` |
